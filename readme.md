@@ -1,5 +1,9 @@
 # Reproduction usage
 
+## PostgreSQL extension
+
+Located here: https://github.com/LukMRVC/tree_similarity_extension
+
 ## Prerequisites
 - CMake v3.7
 - Cargo + Rust > 1.94
