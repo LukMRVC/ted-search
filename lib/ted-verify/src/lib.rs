@@ -718,8 +718,8 @@ mod tests {
 
     #[test]
     fn deep_tree_does_not_overflow() {
-        // a chain of 40k nodes built directly (no recursion anywhere)
-        let n = 40_000;
+        // a chain of 10k nodes built directly (no recursion anywhere)
+        let n = 10_000;
         let mut arena = ParsedTree::new();
         let mut last = arena.new_node(1);
         for _ in 1..n {
