@@ -430,6 +430,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ted-idx-pivot"
+version = "0.1.0"
+dependencies = [
+ "indextree",
+ "rayon",
+ "ted-search",
+ "ted-verify",
+ "tree-parsing",
+]
+
+[[package]]
 name = "ted-lb-bib"
 version = "0.1.0"
 dependencies = [
@@ -519,6 +530,7 @@ dependencies = [
  "colored",
  "console",
  "indicatif",
+ "ted-idx-pivot",
  "ted-search",
 ]
 
