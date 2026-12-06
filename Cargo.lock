@@ -506,6 +506,7 @@ dependencies = [
  "ted-lb-sed-exact",
  "ted-lb-sed-struct",
  "ted-lb-structural",
+ "ted-verify",
  "tree-parsing",
 ]
 
@@ -518,6 +519,15 @@ dependencies = [
  "console",
  "indicatif",
  "ted-search",
+]
+
+[[package]]
+name = "ted-verify"
+version = "0.1.0"
+dependencies = [
+ "indextree",
+ "rustc-hash",
+ "tree-parsing",
 ]
 
 [[package]]

@@ -1,0 +1,9 @@
+[package]
+name = "ted-verify"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tree-parsing = { path = "../tree-parsing", version = "0.1.0" }
+indextree.workspace = true
+rustc-hash.workspace = true
