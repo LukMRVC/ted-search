@@ -441,6 +441,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ted-idx-segments"
+version = "0.1.0"
+dependencies = [
+ "indextree",
+ "rayon",
+ "rustc-hash",
+ "ted-search",
+]
+
+[[package]]
 name = "ted-lb-bib"
 version = "0.1.0"
 dependencies = [

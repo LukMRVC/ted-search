@@ -1,0 +1,10 @@
+[package]
+name = "ted-idx-segments"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ted-search = { path = "../ted-search", version = "0.1.0" }
+indextree.workspace = true
+rustc-hash.workspace = true
+rayon.workspace = true
