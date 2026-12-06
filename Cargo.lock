@@ -522,6 +522,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ted-ub-sed"
+version = "0.1.0"
+dependencies = [
+ "indextree",
+ "ted-base",
+ "ted-lb-sed-struct",
+ "ted-verify",
+ "tree-parsing",
+]
+
+[[package]]
 name = "ted-verify"
 version = "0.1.0"
 dependencies = [

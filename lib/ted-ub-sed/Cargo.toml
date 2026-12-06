@@ -1,0 +1,13 @@
+[package]
+name = "ted-ub-sed"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ted-base = { path = "../ted-base", version = "0.1.0" }
+ted-lb-sed-struct = { path = "../ted-lb-sed-struct", version = "0.1.0" }
+
+[dev-dependencies]
+tree-parsing = { path = "../tree-parsing", version = "0.1.0" }
+ted-verify = { path = "../ted-verify", version = "0.1.0" }
+indextree.workspace = true
