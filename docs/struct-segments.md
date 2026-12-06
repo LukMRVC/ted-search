@@ -390,6 +390,10 @@ which is what keeps ptb and treefam below 0.5 s per 100 queries.
   edits, many short segments localise the edits better than few long ones:
   "4 of 8" tolerates any amount of difference inside 4 segments, "28 of 32"
   only inside 4 much shorter ones.
+* **Both together on python** (`--segment-mirror --segment-extra-levels 2`):
+  140317 candidates for 140317 results — the index alone returns exactly the
+  answer on all 100 queries (the lower bound rejects nothing), at 2461 probes
+  per query and ≈ 223 ms of probing per 100 queries (single run).
 * **Very short segments**: probing length-1/2 segments is worth it only when
   several of them must match and a single probe is selective. dblp (`n ≈ 25`,
   16 segments, 4-5 must match, ≤ 12 shifts, a probe hits ≈ 3% of its group):
