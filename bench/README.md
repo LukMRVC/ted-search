@@ -124,3 +124,20 @@ Every run prints a line `verifier:<name> verify_subproblems:<n> verify_cells:<n>
 verifiers back-to-back on the same verified pairs in one process (CPU time per variant, counters,
 share of time spent in the string tables):
 `cargo run --release -p ted-search --example verify_bench -- <datasets_dir>/<dataset> [rounds]`.
+
+## 7. Pivot table candidate source (`--source pivot`)
+
+`--source pivot` replaces the default candidate source (whole size window) by a
+LAESA pivot table (`lib/ted-idx-pivot`, see `docs/pivot-table.md`); it only
+applies with `--verify` and is combined with any method, e.g.
+`EXTRA_ARGS="--source pivot --pivot-buckets 8" bench/run_bench.sh data out rna sed-struct`.
+Options: `--pivots <m>` (pivots per bucket, default 16), `--pivot-metric sed|ted`
+(default `sed` = max of preorder/postorder string edit distance, reject only;
+`ted` = exact TED, also enables `--pivot-accept`, expensive to build on large
+trees), `--pivot-cap <C>` (stored distances are capped at C <= 255),
+`--pivot-accept` (accept pairs with d(Q,p)+d(T,p) <= k without TED; placed
+before the lower-bound filter) and `--pivot-buckets <B>` (pivots chosen per
+size bucket). The table build is printed on stderr (`pivot table: ...`) and is
+not part of query time; the distances query->pivot are (candidates column).
+`target/release/pivot-stats <dataset_dir> [sed|ted] [m] [buckets] [cap]` prints
+the distance distributions and the fraction of the window pruned by pivots alone.
