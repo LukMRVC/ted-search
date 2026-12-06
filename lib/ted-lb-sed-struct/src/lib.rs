@@ -2,6 +2,8 @@ use indextree::NodeId;
 use ted_base::{AlgorithmFactory, LowerBoundMethod, TraversalKind, TraversalSelection};
 use tree_parsing::{LabelId, ParsedTree};
 
+pub mod align;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TraversalCharacter {
     pub char: LabelId,
