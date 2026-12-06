@@ -271,3 +271,230 @@ windowed hash) plus a sort — a bulk load.
 Updates: inserting a tree adds its `<= 2^(L+1) - 1` tuples; deleting removes
 them; no other tuple changes (the partition rule depends on the tree's own
 size only).
+
+## 5. How soundness was tested
+
+`lib/ted-idx-segments/tests/soundness.rs` (run by `cargo test --workspace`):
+
+* **Claims on explicit mappings** (`claims_hold_on_explicit_mappings`): 6000
+  random trees (alphabets of 1-3 labels; random / deep / flat shapes; 1-63
+  nodes) are edited by 0..n+8 random operations — relabel, delete (children
+  move up, including deleting a unary root), insert (adopting a consecutive
+  run of children, including a new root) — while node identities are tracked.
+  "Same identity" is an edit mapping of known cost `c`. For `k ∈ {c, c+1,
+  c + random}`, for the minimal level and the one above, for the tree and its
+  mirror image, the test asserts directly: at least `m - c` untouched
+  segments (Lemma 1'); for each untouched segment the per-node clipped sizes
+  and the fragment hashes are equal (Lemma 2), `|d| + |D - d| <= k` and the
+  four-region L1 bound (Lemma 3); one untouched segment at a multi-match-aware
+  shift (Lemma 4). The test also asserts that it is not vacuous (> 10^4
+  tree pairs with enough nodes, > 5·10^4 untouched segments checked, > 500
+  cases where exactly `m - c` segments are untouched, i.e. the bound is
+  tight).
+* **Edited tree is returned** (`source_returns_edited_tree`): 4000 such pairs,
+  the source is built over the original tree plus distractors and queried
+  with the edited tree for `k` = number of operations, slightly more, much
+  more, and beyond the tree size; in 31 configurations (max level 0/2/4/7,
+  mirror on/off, probe/scan/auto, extra levels, min segment length,
+  ablations). Also asserts sorted duplicate-free output inside the window and
+  that probe, scan and auto return identical sets.
+* **Brute force** (`candidates_contain_all_results_bruteforce`): 6 random
+  collections of 230 trees with near-duplicates, 50 queries each,
+  `k ∈ {0..5, 7, 8, 11, 16}`; candidates ⊇ `{T : ted_k(Q, T) <= k}` for every
+  configuration, and the engine with the source (no pair filter) returns
+  exactly the brute-force result.
+* Unit tests: the O(1)+walk fragment hash equals the definition for every
+  fragment of 300 random trees (both orientations); the partition rule
+  (cover, nesting, non-empty iff `n >= 2^i`).
+* **Mutation checks** (done by hand, not kept in the code): each of the
+  following deliberate errors makes the last two property tests fail within
+  the first cases — "subtree ends exactly at the fragment end keeps its exact
+  size" (the boundary case of Lemma 2), region bound `k - 1`, required count
+  `m - k + 1`, multi-match-aware bound `|d| < j`.
+* **Datasets**: with `--source segments` (default options, and with every
+  option combination listed in section 6) the `query,tree` result files are
+  byte-identical to the foundation's `sed-struct --verify` results on
+  sentiment, ptb, rna, dblp, python and treefam.
+
+## 6. Measurements
+
+Release build, single query thread, 100 queries per dataset, pair filter
+`sed-struct` (reversed-preorder + preorder), `--segment-max-level 7`.
+Counters are deterministic sums over the 100 queries. The machine was shared
+with 4-5 other benchmark/build jobs (load average ≈ 12 on 4 cores), so all
+times are noisy; see the A/B runs below.
+
+### 6.1 Counters, default options
+
+The queries of every dataset are small trees: `|Q|` is the query size; data
+sizes in the window are `|Q| ± k`.
+
+| dataset | \|Q\| | k | level (segments) | window | candidates from index | of them fallback | rejected by sed-struct | verified | verified baseline | results |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| sentiment | 37-39 | 29-31 | 5 (32) | 883664 | 834949 (94.5%) | 376984 | 805840 | 29109 | 29109 | 10990 |
+| ptb | 70-75 | 50-62 | 6 (64) | 355462 | 347862 (97.9%) | 162282 | 331791 | 16071 | 16071 | 6903 |
+| rna | 12 | 4-6 | 3 (8) | 121691 | 70475 (57.9%) | 201 | 42939 | 27536 | 27536 | 27525 |
+| dblp | 25 | 11-12 | 4 (16) | 14671217 | 2943251 (20.1%) | 59317 | 2808461 | 134790 | 134790 | 134598 |
+| python | 50 | 3-4 | 2-3 (4-8) | 343544 | 259000 (75.4%) | 0 | 118683 | 140317 | 140317 | 140317 |
+| treefam | 174-179 | 41-66 | 6-7 (64-128) | 50781 | 48344 (95.2%) | 563 | 42146 | 6198 | 6198 | 6182 |
+
+`candidates = rejected + verified`; no pair is accepted without TED. The
+number of verified pairs is the same as without the index on every dataset:
+on this data the index never removes a pair that `sed-struct` would keep, so
+its only effect is that the lower bound is computed for fewer pairs.
+
+Probe cost and index size:
+
+| dataset | point probes / query | postings scanned / query | hash hits / query | candidate phase ms (100 q) | postings | groups `(n,level,j)` | bytes in memory | build ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| sentiment | 12275 | 3857 | 207093 | 662 | 508919 | 7175 | 10.4 MB | 218 |
+| ptb | 35592 | 78158 | 86094 | 496 | 389940 | 27599 | 8.5 MB | 141 |
+| rna | 263 | 56 | 3992 | 13 | 2633609 | 58207 | 54.1 MB | 1103 |
+| dblp | 2590 | 128 | 576505 | 851 | 4994560 | 14721 | 100.8 MB | 1164 |
+| python | 285 | 0 | 11935 | 34 | 10103128 | 1338067 | 234.4 MB | 5035 |
+| treefam | 12963 | 18331 | 42424 | 231 | 1243192 | 730507 | 42.4 MB | 754 |
+
+(20 bytes per posting + 24 per group directory entry + 4 per tree. Build is
+parallel and includes sorting.) The `k^3` growth of the probe count
+(sizes × segments × shifts) is visible on sentiment/ptb/treefam; the
+scan direction caps it at the number of postings in the window's groups,
+which is what keeps ptb and treefam below 0.5 s per 100 queries.
+
+### 6.2 What each ingredient contributes (candidates from the index)
+
+| dataset | default | no count filter (1 segment suffices) | no payload test | + mirror index | extra levels 1 / 2 / 4 | min segment length 2 |
+|---|---:|---:|---:|---:|---:|---:|
+| rna | 70475 | 117781 | 72211 | 61703 | 69484 / 69484 / 69484 | - |
+| dblp | 2943251 | 13671077 | 2943251 | 2712254 | 2943120 / 2943120 / 2943120 | 13968297 |
+| sentiment | 834949 | - | - | - | - | 853770 |
+| ptb | 347862 | - | - | - | - | 354542 |
+| treefam | 48344 | - | - | - | - | 48975 |
+| python | 259000 | - | - | 140357 | - / 144257 / - | - |
+
+* The **counting pigeonhole (Lemma 1') is what makes the index work** when
+  segments are short: with "one matching segment" dblp keeps 93% of the
+  window, with "5 of 16" it keeps 20%. It costs nothing extra.
+* The **four-region payload test** removes almost nothing once the clipped
+  sizes are in the key and the shift is bounded (dblp: 984 of 57.6 M hash
+  hits; rna: 3%). It is kept because it is free of soundness risk and cheap,
+  but 8 of the 12 payload bytes could be dropped at little loss on this data.
+* The **mirror (postorder-type) index** prunes another 8-12% of the
+  candidates on rna / dblp at twice the probe cost and memory. On python it
+  is decisive: 259000 → 140357 candidates for 140317 results, i.e. only 40
+  false candidates in 100 queries are left for the lower bound to reject
+  (the preorder index alone leaves 118683).
+* **Extra levels** need `n >= 2^(level+1)`: no room on rna / dblp (no
+  change). On python (`|Q| = 50`, `k = 4`: 8 segments of ≈ 6 nodes, 4 must
+  match) two extra levels (32 segments of 1-2 nodes, 28 must match) cut the
+  candidates from 259000 to 144257 (3940 false) at 4.3× the probes. With few
+  edits, many short segments localise the edits better than few long ones:
+  "4 of 8" tolerates any amount of difference inside 4 segments, "28 of 32"
+  only inside 4 much shorter ones.
+* **Very short segments**: probing length-1/2 segments is worth it only when
+  several of them must match and a single probe is selective. dblp (`n ≈ 25`,
+  16 segments, 4-5 must match, ≤ 12 shifts, a probe hits ≈ 3% of its group):
+  yes, this is where 80% of the window is pruned; refusing to probe them
+  (`--segment-min-len 2`) returns 95% of the window. sentiment / ptb
+  (`k ≈ n`: 1-3 of 32, resp. 2-14 of 64 must match, 30-60 shifts each): no —
+  probing costs 0.5-0.7 s per 100 queries and prunes 2-6% of the window; with
+  `--segment-min-len 2` the candidate phase costs 10-16 ms and returns 2%
+  more candidates. treefam at `k >= 64` needs 62-64 of 128 one-node segments
+  and still keeps 95%: with ±64 shifts and few distinct labels almost every
+  one-node segment matches somewhere. So neither a fixed minimum length nor
+  the ratio `(2^level - k) / 2^level` alone is a safe automatic rule; a rule
+  would have to estimate (shifts × per-probe selectivity) against the
+  required count. Not implemented; the default probes everything.
+
+### 6.3 Timing (noisy machine)
+
+Alternating runs baseline / segments / baseline / segments, each run the
+best of `--runs 3` (rna: 5) passes over the 100 queries; ms per 100 queries.
+"filter side" = candidate phase + pair-filter phase, the part the index can
+change (verification is identical work in both).
+
+| dataset | run | candidate ms | filter ms | filter side | verify ms | total ms |
+|---|---|---:|---:|---:|---:|---:|
+| dblp | baseline #1 | 11 | 8160 | 8172 | 1976 | 10148 |
+| dblp | segments #1 | 755 | 1798 | 2554 | 1954 | 4509 |
+| dblp | baseline #2 | 16 | 7962 | 7978 | 1853 | 9832 |
+| dblp | segments #2 | 830 | 1909 | 2738 | 2125 | 4864 |
+| rna | baseline #1 / #2 | 0.1 / 0.1 | 27.8 / 27.7 | 27.9 / 27.8 | 143 / 143 | 171 / 171 |
+| rna | segments #1 / #2 | 15.8 / 6.6 | 23.2 / 19.4 | 39.0 / 26.0 | 158 / 138 | 197 / 164 |
+| python | baseline (1 pair only) | 3.5 | 133.7 | 137 | 2486 | 2624 |
+| python | segments | 30.9 | 122.5 | 153 | 2708 | 2862 |
+
+Single runs (not alternated, same noisy machine), ms per 100 queries:
+
+| dataset | baseline (reference run): filter / total | segments: candidate + filter / total |
+|---|---:|---:|
+| sentiment | 5103 / 10128 | 662 + 6407 / 13834 |
+| sentiment, `--segment-min-len 2` | | 16 + 3378 / 6819 |
+| ptb | 4909 / 15546 | 496 + 4098 / 13013 |
+| ptb, `--segment-min-len 2` | | 10 + 3730 / 11757 |
+| treefam | 470 / 8202 | 231 + 569 / 9366 |
+
+On sentiment, ptb and treefam the differences between runs of the *same*
+filter work (e.g. sentiment filter phase 5103 vs 6407 vs 3378 ms for
+883664 / 834949 / 853770 pairs) are larger than anything the index could
+save, so the only firm statement is the counter one: the index removes 2-6%
+of the lower-bound computations there and adds 0.2-0.7 s of probing.
+
+## 7. When it helps, when it does not
+
+* **Helps: dblp** (150k trees, `n ≈ 25`, `k = 11-12`). The window is almost
+  the whole collection (146k trees per query); the index returns 20% of it
+  and the lower bound runs on 2.9 M instead of 14.7 M pairs. Filter side
+  ≈ 8.0-8.2 s → 2.6-2.7 s, total ≈ 9.8-10.1 s → 4.5-4.9 s per 100 queries in
+  alternating runs. This contradicts the expectation that short segments
+  (`n/m ≈ 1.5`) are vacuous: with the counting pigeonhole they are not.
+* **Precise but time-neutral: python** (`|Q| = 50`, `k = 4`). Default: 75%
+  of the window is returned; with `--segment-mirror` 40.9% (140357 pairs, 40
+  of them not results), with `--segment-extra-levels 2` 42.0%. With the
+  mirror index the candidate set is practically the answer and the lower
+  bound has almost nothing left to do — but the lower bound on 50-node trees
+  costs only ≈ 0.5 µs per pair: filter side 137 ms (baseline) vs 153 ms
+  (default index) in the alternating pair, and ≈ 86 ms filter + 46 ms probing
+  with the mirror index in a single run — all within noise, and verification
+  (≈ 2.5-3.2 s) dominates.
+* **Neutral: rna** (`|Q| = 12`, `k ≈ 5`). The index removes 42% of the
+  window, but the lower bound on such small trees is so cheap (0.23 µs per
+  pair) that the saved filter time is of the same size as the probing time.
+* **Does not help: sentiment, ptb, treefam** (`k` is 30-80% of `n`;
+  the benchmark's treefam queries are 174-node trees with `k = 41-66`, not
+  the `n >> k` regime the collection average of 2636 nodes suggests).
+  43-46% of the window (sentiment, ptb) is smaller than `2^level` and must be
+  returned unfiltered, the rest has 1-3-node segments of which almost every
+  one matches at one of the 30-60 admissible shifts. 2-6% pruned for
+  0.2-0.7 s of probing: use `--source window` (or `--segment-min-len 2`,
+  which makes the source nearly free and nearly vacuous).
+* **Never changes the verified set here**: on all six datasets the pairs
+  that reach TED are exactly those of `sed-struct` alone. The index is a
+  cheaper, weaker necessary condition of the same kind (labels + local
+  structure under a positional constraint); its value is purely in avoiding
+  lower-bound computations, i.e. it pays off where the window is large and
+  the lower bound is not trivially cheap.
+* The `n >> k` regime with long segments (hundreds of nodes per segment),
+  where a partition index is at its best, does not occur in the six query
+  workloads; swissprot was not run (1.2 GB input, the machine's memory was
+  shared with other jobs — python alone needs ≈ 6 GB resident).
+
+Memory/level choice: `L = 7` costs at most 255 postings (5.1 kB in memory,
+7.1 kB on pages uncompressed) per tree and covers `k <= 127`. Levels above
+`ceil(log2(k_max + 1))` are never used by a query (unless `extra_levels`), so
+`L` should simply be that value for the largest threshold to be served;
+levels cost geometrically, the top level is half of the index.
+
+## 8. Limitations and possible follow-ups
+
+* Probe count is `(#sizes present) × m × (#shifts)`; the scan direction
+  bounds it by the postings of the window's groups, which is fine in memory
+  but on pages means reading all leaf pages of the `(n, level)` ranges —
+  comparable to reading the window's lower-bound signatures.
+* The matches of different segments are not required to be consistent
+  (monotone, with shifts whose differences are paid for by edits). A chain
+  check over the matched `(segment, shift)` pairs would be a strictly
+  stronger necessary condition, at the cost of keeping the matches per tree.
+* Trees smaller than `2^level` are not filtered at all. A partition with
+  exactly `k + 1` segments (Pass-Join style, one index per `k`) would filter
+  trees with `k + 1 <= n < 2^level`, at the price of the "one index for every
+  `k`" property.
