@@ -40,6 +40,20 @@ impl Display for LowerBoundMethods {
     }
 }
 
+/// Probe set of the postings source.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+pub enum PostingProbes {
+    /// k+1 query nodes with the shortest posting ranges, any satisfied probe qualifies
+    #[value(name = "kplus1")]
+    Kplus1,
+    /// min(|Q|, 2k+2) probes, at least P-k satisfied
+    #[value(name = "2k")]
+    TwoK,
+    /// all |Q| nodes, at least |Q|-k satisfied (full structural lower bound via the index)
+    #[value(name = "all")]
+    All,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
 pub enum TraversalOption {
     Preorder,
@@ -69,6 +83,8 @@ pub enum CandidateSourceKind {
     Pivot,
     /// Segment (pigeonhole) index over preorder with structure-aware keys
     Segments,
+    /// Label posting lists with structural vectors (lib/ted-idx-postings)
+    Postings,
 }
 
 #[derive(Parser)]
@@ -192,6 +208,15 @@ pub struct Cli {
     /// With --source segments: ablation, skip the four-region payload test
     #[arg(long = "segment-no-payload-test", default_value_t = false)]
     pub segment_no_payload_test: bool,
+
+    /// With --source postings: which query nodes are probed
+    #[arg(long = "posting-probes", value_enum, default_value_t = PostingProbes::Kplus1)]
+    pub posting_probes: PostingProbes,
+
+    /// With --source postings: scan the posting lists of all probes instead of
+    /// completing the count of the k+1-probe survivors by point lookups
+    #[arg(long = "posting-scan")]
+    pub posting_scan: bool,
 
     /// CSV query delimiter
     #[clap(long, default_value_t = ';')]

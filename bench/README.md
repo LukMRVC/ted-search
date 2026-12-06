@@ -142,7 +142,7 @@ not part of query time; the distances query->pivot are (candidates column).
 `target/release/pivot-stats <dataset_dir> [sed|ted] [m] [buckets] [cap]` prints
 the distance distributions and the fraction of the window pruned by pivots alone.
 
-## Segment index as candidate source (`--source segments`)
+## 8. Segment index as candidate source (`--source segments`)
 
 `--source segments` (with `--verify`) replaces the whole-window candidate
 source by the segment (pigeonhole) index of `lib/ted-idx-segments`
@@ -161,3 +161,20 @@ candidates intersected), `--segment-extra-levels <x>` (finer partitions),
 `segments-index:` (entries, groups, bytes, build ms) and `segments-query:`
 (window, candidates, fallback counts, probes, scanned postings, hash hits,
 candidate-phase ms; sums over the queries).
+
+## 9. Label posting lists as candidate source (`--source postings`)
+
+`lib/ted-idx-postings` indexes every label with a posting list of
+`(tree id, structural vector)` entries and returns only the trees of the size
+window that satisfy enough probe nodes of the query (see
+`docs/label-postings.md`). It is selected with `--source postings` (default
+`window`) and `--posting-probes kplus1|2k|all` (default `kplus1`) and works
+together with any filter, e.g. via `EXTRA_ARGS`:
+
+```bash
+EXTRA_ARGS="--source postings --posting-probes 2k" bench/run_bench.sh data out sentiment,rna sed-struct
+```
+
+The CLI prints the index size and build time, the share of queries answered by
+the fallback (`|Q| <= k`: whole window) and the posting entries scanned per
+query; the candidate counters appear in the usual `Counters:` line.

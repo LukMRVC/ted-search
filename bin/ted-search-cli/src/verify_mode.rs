@@ -10,7 +10,8 @@ use std::{
 use colored::Colorize;
 use ted_search::{Algorithm, ParsedTree, QueryOutput, SearchEngine};
 
-use crate::cli::Cli;
+use crate::cli::{CandidateSourceKind, Cli, PostingProbes};
+use ted_idx_postings::{ProbeMode, SharedPostings};
 
 fn us(ns: u64) -> f64 {
     ns as f64 / 1000.0
@@ -89,6 +90,28 @@ pub fn run(
             },
         );
         segments = Some((src.info(), src.stats()));
+        builder.candidate_source(src);
+    }
+    let mut postings: Option<SharedPostings> = None;
+    if cli.source == CandidateSourceKind::Postings {
+        let mode = match cli.posting_probes {
+            PostingProbes::Kplus1 => ProbeMode::KPlus1,
+            PostingProbes::TwoK => ProbeMode::TwoK,
+            PostingProbes::All => ProbeMode::All,
+        };
+        let mut src = ted_idx_postings::PostingsSource::build(data, mode);
+        src.set_scan_all(cli.posting_scan);
+        let src = SharedPostings(std::sync::Arc::new(src));
+        let st = src.0.index_stats();
+        println!(
+            "Postings index: {} labels, {} entries, {:.1} MB in memory, ~{:.1} MB paged estimate, built in {:.1} ms",
+            st.labels,
+            st.entries,
+            st.memory_bytes as f64 / 1e6,
+            st.page_bytes_estimate as f64 / 1e6,
+            ms(st.build_ns)
+        );
+        postings = Some(src.clone());
         builder.candidate_source(src);
     }
     builder.prebuild_verify_index(cli.prebuild_verify_index);
@@ -195,6 +218,19 @@ pub fn run(
             st.hash_hits / runs,
             st.payload_hits / runs,
             ms(cand_ns)
+        );
+    }
+    if let Some(p) = &postings {
+        // counters cover all --runs passes
+        let t = p.0.totals();
+        let q = t.queries.max(1) as f64;
+        println!(
+            "Postings: fallback queries {}/{}, entries scanned/query {:.0}, vector tests/query {:.0}, lookups/query {:.0}",
+            t.fallbacks,
+            t.queries,
+            t.scanned as f64 / q,
+            t.tests as f64 / q,
+            t.lookups as f64 / q
         );
     }
 

@@ -441,6 +441,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ted-idx-postings"
+version = "0.1.0"
+dependencies = [
+ "indextree",
+ "rustc-hash",
+ "ted-search",
+ "ted-verify",
+ "tree-parsing",
+]
+
+[[package]]
 name = "ted-idx-segments"
 version = "0.1.0"
 dependencies = [
@@ -541,6 +552,7 @@ dependencies = [
  "console",
  "indicatif",
  "ted-idx-pivot",
+ "ted-idx-postings",
  "ted-idx-segments",
  "ted-search",
 ]
