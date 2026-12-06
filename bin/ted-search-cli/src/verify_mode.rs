@@ -73,6 +73,22 @@ pub fn run(
             }
         }
     }
+    // candidate source (--source segments): built here, outside query time
+    let mut segments = None;
+    if cli.source == crate::cli::CandidateSourceKind::Segments {
+        let src = ted_idx_segments::SegmentSource::build(
+            data,
+            ted_idx_segments::SegmentConfig {
+                max_level: cli.segment_max_level.min(ted_idx_segments::MAX_LEVEL_LIMIT),
+                mirror: cli.segment_mirror,
+                count_filter: !cli.segment_no_count_filter,
+                payload_test: !cli.segment_no_payload_test,
+                ..Default::default()
+            },
+        );
+        segments = Some((src.info(), src.stats()));
+        builder.candidate_source(src);
+    }
     builder.prebuild_verify_index(cli.prebuild_verify_index);
     let verifier: ted_search::Verifier = cli.verifier.into();
     builder.verifier(verifier);
@@ -152,6 +168,30 @@ pub fn run(
         );
         println!(
             "Counters: window {window}, candidates {cands}, rejected {rejected}, accepted {accepted}, verified {verified}, results {results}"
+        );
+    }
+
+    // ---- segment index report (--source segments) ----
+    if let Some((info, stats)) = &segments {
+        let st = stats.snapshot();
+        let runs = cli.runs.max(1) as u64;
+        println!(
+            "segments-index: trees {} max_level {} mirror {} entries {} groups {} bytes {} build_ms {:.1}",
+            info.trees, info.max_level, info.mirror, info.entries, info.groups, info.bytes, info.build_ms
+        );
+        println!(
+            "segments-query: queries {} window {} candidates {} fallback_small {} fallback_level {} fallback_level_queries {} probes {} scanned {} hash_hits {} payload_hits {} cand_ms {:.1}",
+            st.queries / runs,
+            st.window / runs,
+            st.candidates / runs,
+            st.fallback_small / runs,
+            st.fallback_level / runs,
+            st.fallback_level_queries / runs,
+            st.probes / runs,
+            st.scanned / runs,
+            st.hash_hits / runs,
+            st.payload_hits / runs,
+            ms(cand_ns)
         );
     }
 

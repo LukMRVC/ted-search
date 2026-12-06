@@ -541,6 +541,7 @@ dependencies = [
  "console",
  "indicatif",
  "ted-idx-pivot",
+ "ted-idx-segments",
  "ted-search",
 ]
 

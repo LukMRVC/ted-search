@@ -67,6 +67,8 @@ pub enum CandidateSourceKind {
     Window,
     /// Pivot table (LAESA): triangle-inequality pruning, see docs/pivot-table.md
     Pivot,
+    /// Segment (pigeonhole) index over preorder with structure-aware keys
+    Segments,
 }
 
 #[derive(Parser)]
@@ -161,6 +163,25 @@ pub struct Cli {
     /// --source pivot: number of size buckets with their own pivots (1 = global pivots)
     #[arg(long = "pivot-buckets", default_value_t = 1)]
     pub pivot_buckets: usize,
+
+    /// With --source segments: index levels 0..=L (2^(L+1)-1 postings per tree);
+    /// queries with k >= 2^L get the whole window
+    #[arg(long = "segment-max-level", default_value_t = 7)]
+    pub segment_max_level: u32,
+
+    /// With --source segments: second index over the mirrored trees
+    /// (reversed postorder), candidates are intersected
+    #[arg(long = "segment-mirror", default_value_t = false)]
+    pub segment_mirror: bool,
+
+    /// With --source segments: ablation, accept on one matching segment
+    /// instead of 2^level - k
+    #[arg(long = "segment-no-count-filter", default_value_t = false)]
+    pub segment_no_count_filter: bool,
+
+    /// With --source segments: ablation, skip the four-region payload test
+    #[arg(long = "segment-no-payload-test", default_value_t = false)]
+    pub segment_no_payload_test: bool,
 
     /// CSV query delimiter
     #[clap(long, default_value_t = ';')]
