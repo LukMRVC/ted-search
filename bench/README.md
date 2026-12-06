@@ -109,3 +109,18 @@ counted as `accepted` (stats.csv) and skip exact TED, so `verified` drops while
 flag). `cargo run --release -p ted-ub-sed --example ub_eval -- <trees_sorted.bracket> <query.csv>`
 prints the accept rate per strategy, the `UB - TED` distribution and the cost of
 the filter for one dataset. Numbers: `bench/results/ub-accept-02.md`.
+
+## 6. Choosing the exact verifier (`--verifier`)
+
+`--verifier <topdiff|topdiff-ws|topdiff-sed>` (only with `--verify`, default `topdiff`) selects
+the bounded-TED implementation used for the pairs the filter passes on; the result sets are
+identical, only the verification work differs. `topdiff` is the foundation implementation,
+`topdiff-ws` the same algorithm with a reusable workspace and integer cells, `topdiff-sed`
+additionally derives error budgets from postorder string-edit-distance tables
+(`docs/topdiff-sed-budget.md`). With the benchmark script:
+`EXTRA_ARGS="--verifier topdiff-sed" bench/run_bench.sh <datasets_dir> <out_dir> sentiment,treefam sed-struct`.
+Every run prints a line `verifier:<name> verify_subproblems:<n> verify_cells:<n> verify_sed_cells:<n>`
+(in `run.log`) with the deterministic work counters of the verification phase. To compare the
+verifiers back-to-back on the same verified pairs in one process (CPU time per variant, counters,
+share of time spent in the string tables):
+`cargo run --release -p ted-search --example verify_bench -- <datasets_dir>/<dataset> [rounds]`.

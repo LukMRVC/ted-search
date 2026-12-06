@@ -37,6 +37,8 @@ const INF: u16 = 20_000;
 /// Largest `k` handled with `u16` cells; above it the foundation is used.
 const MAX_K: i32 = 16_000;
 
+/// Apply the cell budget `k - F(left) - G(after)` to every computed cell (on
+/// top of clamping the rows to the corridor). Kept as a switch for ablation.
 const PER_CELL_CUT: bool = true;
 /// See [`BudgetConfig::adaptive`].
 const ADAPTIVE_RATIO: u64 = 2;
