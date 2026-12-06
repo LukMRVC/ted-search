@@ -1,3 +1,9 @@
+mod engine;
+pub use engine::{
+    CandidateSource, Decision, LowerBoundFilter, PairFilter, QueryCtx, QueryFilter, QueryOutput,
+    QueryStats, SearchEngine, SearchEngineBuilder, WindowSource,
+};
+pub use ted_verify::{ted_k, TopDiffIndex};
 pub use ted_base::{AlgorithmFactory, AlgorithmType, LowerBoundMethod, TraversalKind};
 use ted_lb_bib::BinaryBranchAlgorithm;
 pub use ted_lb_bib::BinaryBranchFactory;
@@ -96,6 +102,20 @@ fn run_search_pipeline<T: LowerBoundMethod>(
 
 impl Algorithm {
     /// Returns the indices of the data trees that are within the given threshold of each query tree.
+    /// Converts this lower-bound method into a [`PairFilter`] for the
+    /// [`SearchEngine`], preprocessing `trees` (the collection the engine is
+    /// built over) now.
+    pub fn into_filter(self, trees: &[ParsedTree]) -> Result<Box<dyn PairFilter>, String> {
+        Ok(match self {
+            Algorithm::LabelIntersection(a) => Box::new(LowerBoundFilter::new(a, trees)?),
+            Algorithm::Sed(a) => Box::new(LowerBoundFilter::new(a, trees)?),
+            Algorithm::SedExact(a) => Box::new(LowerBoundFilter::new(a, trees)?),
+            Algorithm::StringStruct(a) => Box::new(LowerBoundFilter::new(a, trees)?),
+            Algorithm::Structural(a) => Box::new(LowerBoundFilter::new(a, trees)?),
+            Algorithm::BinaryBranch(a) => Box::new(LowerBoundFilter::new(a, trees)?),
+        })
+    }
+
     pub fn search(&self, data: &[ParsedTree], queries: &[(usize, ParsedTree)]) -> Vec<Vec<usize>> {
         match self {
             Algorithm::LabelIntersection(algo) => run_search_pipeline(algo, data, queries),

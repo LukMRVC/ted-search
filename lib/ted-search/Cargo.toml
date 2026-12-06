@@ -11,6 +11,7 @@ ted-lb-sed = { path = "../ted-lb-sed", version = "0.1.0" }
 ted-lb-sed-exact = { path = "../ted-lb-sed-exact", version = "0.1.0" }
 ted-lb-sed-struct = { path = "../ted-lb-sed-struct", version = "0.1.0" }
 ted-lb-structural = { path = "../ted-lb-structural", version = "0.1.0" }
+ted-verify = { path = "../ted-verify", version = "0.1.0" }
 ted-lb-bib = { path = "../ted-lb-bib", version = "0.1.0" }
 indextree.workspace = true
 rustc-hash.workspace = true

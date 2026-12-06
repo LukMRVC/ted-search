@@ -1,0 +1,174 @@
+//! End-to-end mode (`--verify`): size window -> lower-bound filter -> exact TED.
+
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    process::ExitCode,
+    time::Instant,
+};
+
+use colored::Colorize;
+use ted_search::{Algorithm, ParsedTree, QueryOutput, SearchEngine};
+
+use crate::cli::Cli;
+
+fn us(ns: u64) -> f64 {
+    ns as f64 / 1000.0
+}
+
+fn ms(ns: u64) -> f64 {
+    ns as f64 / 1_000_000.0
+}
+
+pub fn run(
+    cli: &Cli,
+    algorithm: Option<Algorithm>,
+    data: &[ParsedTree],
+    queries: &[(usize, ParsedTree)],
+) -> ExitCode {
+    // ---- build (never part of query time) ----
+    let build_start = Instant::now();
+    let mut builder = SearchEngine::builder(data);
+    if let Some(algo) = algorithm {
+        match algo.into_filter(data) {
+            Ok(f) => {
+                builder.filter_boxed(f);
+            }
+            Err(e) => {
+                eprintln!("{}", format!("Filter preprocessing failed: {e}").red());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    builder.prebuild_verify_index(cli.prebuild_verify_index);
+    let engine = match builder.build() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("{}", format!("Engine build failed: {e}").red());
+            return ExitCode::FAILURE;
+        }
+    };
+    let build_ns = build_start.elapsed().as_nanos() as u64;
+
+    // ---- queries; with --runs N keep the fastest complete run ----
+    let mut best: Option<(u64, Vec<QueryOutput>)> = None;
+    for _ in 0..cli.runs.max(1) {
+        let outs: Vec<QueryOutput> = queries
+            .iter()
+            .enumerate()
+            .map(|(i, (k, tree))| engine.query(i, tree, *k))
+            .collect();
+        let total: u64 = outs.iter().map(|o| o.stats.total_ns).sum();
+        if best.as_ref().is_none_or(|(t, _)| total < *t) {
+            best = Some((total, outs));
+        }
+    }
+    let (_, outs) = best.expect("at least one run");
+
+    // ---- summary ----
+    let sum = |f: fn(&ted_search::QueryStats) -> u64| outs.iter().map(|o| f(&o.stats)).sum::<u64>();
+    let n = outs.len().max(1) as f64;
+    let total_ns = sum(|s| s.total_ns);
+    let cand_ns = sum(|s| s.candidates_ns);
+    let filt_ns = sum(|s| s.filter_ns);
+    let ver_ns = sum(|s| s.verify_ns);
+    let cnt = |f: fn(&ted_search::QueryStats) -> usize| outs.iter().map(|o| f(&o.stats)).sum::<usize>();
+    let (window, cands, rejected, accepted, verified, results) = (
+        cnt(|s| s.window),
+        cnt(|s| s.candidates),
+        cnt(|s| s.rejected),
+        cnt(|s| s.accepted),
+        cnt(|s| s.verified),
+        cnt(|s| s.results),
+    );
+
+    if cli.formatted {
+        println!("{}", cli.method);
+        println!("time:{}ms", (total_ns / 1_000_000));
+        println!("results:{results}");
+        println!("verified:{verified}");
+        println!("build:{}ms", build_ns / 1_000_000);
+    } else {
+        println!("{} {}", "Pipeline:".blue(), engine.describe());
+        println!("Build time (not in query time): {:.1} ms", ms(build_ns));
+        println!(
+            "Queries: {}  total {:.1} ms  avg {:.3} ms/query",
+            outs.len(),
+            ms(total_ns),
+            ms(total_ns) / n
+        );
+        println!(
+            "  split: candidates {:.1} ms, filter {:.1} ms, verify {:.1} ms",
+            ms(cand_ns),
+            ms(filt_ns),
+            ms(ver_ns)
+        );
+        println!(
+            "Counters: window {window}, candidates {cands}, rejected {rejected}, accepted {accepted}, verified {verified}, results {results}"
+        );
+    }
+
+    // ---- per-query statistics ----
+    if let Some(path) = &cli.stats {
+        let write = || -> std::io::Result<()> {
+            let mut w = BufWriter::new(File::create(path)?);
+            writeln!(
+                w,
+                "dataset,method,query,k,query_size,window,candidates,rejected,accepted,verified,results,cand_us,filter_us,verify_us,total_us"
+            )?;
+            for o in &outs {
+                let s = &o.stats;
+                writeln!(
+                    w,
+                    "{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{:.1},{:.1}",
+                    cli.dataset.display(),
+                    cli.method,
+                    s.query_id,
+                    s.k,
+                    s.query_size,
+                    s.window,
+                    s.candidates,
+                    s.rejected,
+                    s.accepted,
+                    s.verified,
+                    s.results,
+                    us(s.candidates_ns),
+                    us(s.filter_ns),
+                    us(s.verify_ns),
+                    us(s.total_ns)
+                )?;
+            }
+            w.flush()
+        };
+        if let Err(e) = write() {
+            eprintln!("{}", format!("Failed to write stats {}: {e}", path.display()).red());
+            return ExitCode::FAILURE;
+        }
+    }
+
+    // ---- result ids ----
+    if let Some(dir) = &cli.output {
+        if !dir.is_dir() {
+            eprintln!(
+                "{}",
+                format!("Output path is not a directory: {}", dir.display()).red()
+            );
+            return ExitCode::FAILURE;
+        }
+        let file = dir.join(format!("{}_results.csv", cli.method));
+        let write = || -> std::io::Result<()> {
+            let mut w = BufWriter::new(File::create(&file)?);
+            for (qi, o) in outs.iter().enumerate() {
+                for id in &o.results {
+                    writeln!(w, "{qi},{id}")?;
+                }
+            }
+            w.flush()
+        };
+        if let Err(e) = write() {
+            eprintln!("{}", format!("Failed to write {}: {e}", file.display()).red());
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use console::{style, Emoji};
 use indicatif::{HumanDuration, ProgressBar};
 mod cli;
+mod verify_mode;
 use cli::Cli;
 
 static ROCKET: Emoji<'_, '_> = Emoji("🚀", "==>");
@@ -29,7 +30,14 @@ fn main() -> ExitCode {
         };
     }
 
-    let lower_bound_method: Algorithm = cli.algorithm();
+    let lower_bound_method: Option<Algorithm> = cli.algorithm();
+    if lower_bound_method.is_none() && !cli.verify {
+        eprintln!(
+            "{}",
+            "Method `none` has no lower bound and requires --verify.".red()
+        );
+        return ExitCode::FAILURE;
+    }
 
     let mut label_dict = LabelDict::new();
 
@@ -78,6 +86,11 @@ fn main() -> ExitCode {
         query_trees.len().to_string().yellow(),
         "query trees.".green()
     );
+
+    if cli.verify {
+        return verify_mode::run(&cli, lower_bound_method, &data_trees, &query_trees);
+    }
+    let lower_bound_method = lower_bound_method.expect("checked above");
 
     maybe_println!("{} Running search...", ROCKET);
     let pb = (!cli.formatted).then(ProgressBar::new_spinner);

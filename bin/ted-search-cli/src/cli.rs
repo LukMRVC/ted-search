@@ -21,6 +21,8 @@ pub enum LowerBoundMethods {
     Structural,
     /// Binary branch lower bound
     Bib,
+    /// No lower bound: only meaningful with --verify, verifies the whole size window
+    None,
 }
 
 impl Display for LowerBoundMethods {
@@ -28,10 +30,11 @@ impl Display for LowerBoundMethods {
         let name = match self {
             LowerBoundMethods::Lblint => "Lblint",
             LowerBoundMethods::Sed => "Sed",
-            LowerBoundMethods::SedExact => "Sed",
+            LowerBoundMethods::SedExact => "SedExact",
             LowerBoundMethods::SEDStruct => "SEDStruct",
             LowerBoundMethods::Structural => "Structural",
             LowerBoundMethods::Bib => "Bib",
+            LowerBoundMethods::None => "None",
         };
         write!(f, "{}", name)
     }
@@ -94,13 +97,30 @@ pub struct Cli {
     #[arg(long = "formatted", short = 'f', default_value_t = false)]
     pub formatted: bool,
 
+    /// End-to-end mode: size window -> lower-bound filter -> exact TED
+    /// verification (single-threaded). Reports verified results instead of
+    /// lower-bound candidates. With --output writes `<Method>_results.csv`
+    /// (`query,tree` per line) instead of `<Method>_candidates.csv`.
+    #[arg(long = "verify", default_value_t = false)]
+    pub verify: bool,
+
+    /// With --verify: write one CSV row of statistics per query to this file
+    #[arg(long = "stats", requires = "verify")]
+    pub stats: Option<PathBuf>,
+
+    /// With --verify: build the verification index of all data trees up front
+    /// instead of lazily per verified pair (faster, needs much more memory)
+    #[arg(long = "prebuild-verify-index", requires = "verify")]
+    pub prebuild_verify_index: bool,
+
     /// CSV query delimiter
     #[clap(long, default_value_t = ';')]
     pub delimiter: char,
 }
 
 impl Cli {
-    pub fn algorithm(&self) -> Algorithm {
+    /// The lower-bound algorithm, or `None` for the `none` method (no filter).
+    pub fn algorithm(&self) -> Option<Algorithm> {
         let traversal_a: TraversalKind = self.sed_traversal_first.into();
         let traversal_b: TraversalKind = self.sed_traversal_second.into();
 
@@ -124,13 +144,14 @@ impl Cli {
             _ => {}
         }
 
-        match self.method {
+        Some(match self.method {
+            LowerBoundMethods::None => return None,
             LowerBoundMethods::Lblint => create_algorithm::<LabelIntersectionFactory>(),
             LowerBoundMethods::Sed => create_sed_algorithm(traversal_a, traversal_b),
             LowerBoundMethods::SedExact => create_sed_exact_algorithm(traversal_a, traversal_b),
             LowerBoundMethods::SEDStruct => create_sed_struct_algorithm(traversal_a, traversal_b),
             LowerBoundMethods::Structural => create_algorithm::<StructuralFactory>(),
             LowerBoundMethods::Bib => create_algorithm::<BinaryBranchFactory>(),
-        }
+        })
     }
 }
