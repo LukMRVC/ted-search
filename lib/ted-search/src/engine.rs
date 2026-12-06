@@ -45,7 +45,8 @@ use std::ops::Range;
 use std::time::Instant;
 
 use ted_base::LowerBoundMethod;
-use ted_verify::{ted_k, TopDiffIndex};
+use ted_verify::TopDiffIndex;
+use crate::verifier::{Verifier, VerifierState, VerifyWork};
 use tree_parsing::ParsedTree;
 
 /// Everything a [`CandidateSource`] / [`PairFilter`] may know about the query.
@@ -243,6 +244,8 @@ pub struct QueryStats {
     pub verify_ns: u64,
     /// Whole query, including window computation and result sorting.
     pub total_ns: u64,
+    /// Deterministic work of the verification phase (see [`VerifyWork`]).
+    pub verify_work: VerifyWork,
 }
 
 /// Answer of one query.
@@ -258,9 +261,17 @@ pub struct SearchEngineBuilder<'a> {
     source: Option<Box<dyn CandidateSource + 'a>>,
     filters: Vec<Box<dyn PairFilter + 'a>>,
     prebuild_verify_index: bool,
+    verifier: Verifier,
 }
 
 impl<'a> SearchEngineBuilder<'a> {
+    /// Choose the exact verifier (default: [`Verifier::TopDiff`]). All
+    /// verifiers give identical results.
+    pub fn verifier(&mut self, v: Verifier) -> &mut Self {
+        self.verifier = v;
+        self
+    }
+
     /// The collection the engine is being built for (for building sources/filters).
     pub fn trees(&self) -> &'a [ParsedTree] {
         self.trees
@@ -315,6 +326,7 @@ impl<'a> SearchEngineBuilder<'a> {
             source: self.source.take().unwrap_or_else(|| Box::new(WindowSource)),
             filters: std::mem::take(&mut self.filters),
             verify_index,
+            verifier: self.verifier,
             build_time_ns: start.elapsed().as_nanos() as u64,
         })
     }
@@ -327,6 +339,7 @@ pub struct SearchEngine<'a> {
     source: Box<dyn CandidateSource + 'a>,
     filters: Vec<Box<dyn PairFilter + 'a>>,
     verify_index: Option<Vec<TopDiffIndex>>,
+    verifier: Verifier,
     build_time_ns: u64,
 }
 
@@ -338,6 +351,7 @@ impl<'a> SearchEngine<'a> {
             source: None,
             filters: Vec::new(),
             prebuild_verify_index: false,
+            verifier: Verifier::default(),
         }
     }
 
@@ -432,15 +446,17 @@ impl<'a> SearchEngine<'a> {
         if !to_verify.is_empty() {
             let kk = k.min(i32::MAX as usize / 4) as i32;
             let q_idx = ctx.topdiff();
+            let mut verifier = VerifierState::new(self.verifier);
             for &id in &to_verify {
                 let d = match &self.verify_index {
-                    Some(all) => ted_k(q_idx, &all[id as usize], kk),
-                    None => ted_k(q_idx, &TopDiffIndex::from_tree(&self.trees[id as usize]), kk),
+                    Some(all) => verifier.ted_k(q_idx, &all[id as usize], kk),
+                    None => verifier.ted_k(q_idx, &TopDiffIndex::from_tree(&self.trees[id as usize]), kk),
                 };
                 if d <= kk {
                     results.push(id);
                 }
             }
+            stats.verify_work = verifier.work();
         }
         stats.verified = to_verify.len();
         stats.verify_ns = t.elapsed().as_nanos() as u64;

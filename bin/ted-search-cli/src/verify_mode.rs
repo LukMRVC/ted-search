@@ -68,6 +68,8 @@ pub fn run(
         }
     }
     builder.prebuild_verify_index(cli.prebuild_verify_index);
+    let verifier: ted_search::Verifier = cli.verifier.into();
+    builder.verifier(verifier);
     let engine = match builder.build() {
         Ok(e) => e,
         Err(e) => {
@@ -108,6 +110,18 @@ pub fn run(
         cnt(|s| s.verified),
         cnt(|s| s.results),
     );
+
+    // verifier work counters (deterministic; see docs/topdiff-sed-budget.md)
+    {
+        let w = |f: fn(&ted_search::VerifyWork) -> u64| outs.iter().map(|o| f(&o.stats.verify_work)).sum::<u64>();
+        println!(
+            "verifier:{} verify_subproblems:{} verify_cells:{} verify_sed_cells:{}",
+            verifier.name(),
+            w(|v| v.subproblems),
+            w(|v| v.cells),
+            w(|v| v.sed_cells)
+        );
+    }
 
     if cli.formatted {
         println!("{}", cli.method);

@@ -121,9 +121,33 @@ pub struct Cli {
     #[arg(long = "ub-accept", requires = "verify")]
     pub ub_accept: bool,
 
+    /// With --verify: exact verifier. `topdiff` = foundation TopDiff;
+    /// `topdiff-ws` = same budgets with a reusable workspace; `topdiff-sed` =
+    /// string-edit-distance error budgets (docs/topdiff-sed-budget.md).
+    /// All give identical results.
+    #[arg(long = "verifier", value_enum, default_value_t = VerifierOption::Topdiff, requires = "verify")]
+    pub verifier: VerifierOption,
+
     /// CSV query delimiter
     #[clap(long, default_value_t = ';')]
     pub delimiter: char,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, ValueEnum)]
+pub enum VerifierOption {
+    Topdiff,
+    TopdiffWs,
+    TopdiffSed,
+}
+
+impl From<VerifierOption> for ted_search::Verifier {
+    fn from(v: VerifierOption) -> Self {
+        match v {
+            VerifierOption::Topdiff => ted_search::Verifier::TopDiff,
+            VerifierOption::TopdiffWs => ted_search::Verifier::TopDiffWs,
+            VerifierOption::TopdiffSed => ted_search::Verifier::TopDiffSed,
+        }
+    }
 }
 
 impl Cli {
