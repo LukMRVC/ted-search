@@ -29,6 +29,12 @@ pub fn run(
     // ---- build (never part of query time) ----
     let build_start = Instant::now();
     let mut builder = SearchEngine::builder(data);
+    if cli.source == crate::cli::CandidateSourceKind::Pivot {
+        if let Err(e) = crate::pivot::register(cli, data, queries, &mut builder) {
+            eprintln!("{}", format!("Pivot table: {e}").red());
+            return ExitCode::FAILURE;
+        }
+    }
     // --ub-accept (docs/ub-accept.md): for sed-struct one combined filter
     // (reject by lower bound, accept by upper bound, shared index) replaces
     // the plain lower-bound filter; otherwise the method's own filter is

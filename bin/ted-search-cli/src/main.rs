@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use console::{style, Emoji};
 use indicatif::{HumanDuration, ProgressBar};
 mod cli;
+mod pivot;
 mod verify_mode;
 use cli::Cli;
 

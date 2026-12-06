@@ -59,6 +59,16 @@ impl From<TraversalOption> for TraversalKind {
     }
 }
 
+/// Collection-level candidate source used by --verify.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, ValueEnum)]
+pub enum CandidateSourceKind {
+    /// Every tree of the size window
+    #[default]
+    Window,
+    /// Pivot table (LAESA): triangle-inequality pruning, see docs/pivot-table.md
+    Pivot,
+}
+
 #[derive(Parser)]
 #[command(name = "TED Search CLI")]
 #[command(version = "0.1.0")]
@@ -127,6 +137,30 @@ pub struct Cli {
     /// All give identical results.
     #[arg(long = "verifier", value_enum, default_value_t = VerifierOption::Topdiff, requires = "verify")]
     pub verifier: VerifierOption,
+
+    /// With --verify: candidate source (collection-level pruning before the filters)
+    #[arg(long = "source", value_enum, default_value_t = CandidateSourceKind::Window)]
+    pub source: CandidateSourceKind,
+
+    /// --source pivot: pivots per size bucket (bytes per tree in the table)
+    #[arg(long = "pivots", default_value_t = 16)]
+    pub pivots: usize,
+
+    /// --source pivot: distance stored in the table
+    #[arg(long = "pivot-metric", value_enum, default_value_t = crate::pivot::PivotMetricOpt::Sed)]
+    pub pivot_metric: crate::pivot::PivotMetricOpt,
+
+    /// --source pivot: cap C of stored distances (1..=255; a stored C means ">= C")
+    #[arg(long = "pivot-cap", default_value_t = 255)]
+    pub pivot_cap: u8,
+
+    /// --source pivot: also accept pairs with d(Q,p) + d(T,p) <= k without TED (needs --pivot-metric ted)
+    #[arg(long = "pivot-accept", default_value_t = false)]
+    pub pivot_accept: bool,
+
+    /// --source pivot: number of size buckets with their own pivots (1 = global pivots)
+    #[arg(long = "pivot-buckets", default_value_t = 1)]
+    pub pivot_buckets: usize,
 
     /// CSV query delimiter
     #[clap(long, default_value_t = ';')]
