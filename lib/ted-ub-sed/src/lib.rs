@@ -11,7 +11,9 @@
 //!    `P` is increasing in the first order already, so the best mapping inside
 //!    `P` is the heaviest chain in the other order: a weighted longest
 //!    increasing subsequence (weight 2 for equal labels, 1 for a relabel).
-//! 3. `cost = |Q| + |T| - weight` is the cost of a real edit mapping, hence
+//! 3. Optionally the mapping is extended greedily with further pairs that
+//!    keep it a chain in both orders.
+//! 4. `cost = |Q| + |T| - weight` is the cost of a real edit mapping, hence
 //!    `TED <= cost`. If `cost <= k` the pair is a result.
 //!
 //! The complementary rank of every string position is recomputed from the
@@ -253,6 +255,137 @@ pub struct UbScratch {
     /// aligned string positions of the last alignment
     pub pairs: Vec<(u32, u32)>,
     pub chain: ChainScratch,
+    /// The mapping of the last call that asked for it: string positions
+    /// `(i, j)`, ascending.
+    pub mapping: Vec<(u32, u32)>,
+    aug: AugmentScratch,
+}
+
+#[derive(Debug, Default, Clone)]
+struct AugmentScratch {
+    /// image + 1 of every Q / T string position (0 = unmapped)
+    mq: Vec<u32>,
+    mt: Vec<u32>,
+    /// Q string position by complementary rank
+    inv_q: Vec<u32>,
+    /// first allowed T position after the nearest mapped Q position to the right
+    hi_j: Vec<u32>,
+}
+
+/// Greedy augmentation of a valid mapping (string positions, ascending):
+/// adds unmapped pairs that keep it a chain in both orders, first pairs with
+/// equal labels (weight 2), then relabel pairs (weight 1). Returns the weight
+/// gained; `mapping` is rebuilt to include the new pairs.
+///
+/// A pair `(i, j)` may be added iff `j` lies strictly between the images of
+/// the nearest mapped neighbours of `i` in string order AND `ot[j]` lies
+/// strictly between the complementary ranks of the images of the nearest
+/// mapped neighbours of `i` in the complementary order: the mapping is a
+/// chain in both orders, so agreeing with the immediate neighbours means
+/// agreeing with every pair. The work is capped (linear in the tree sizes).
+fn augment(
+    sq: &[TraversalCharacter],
+    st: &[TraversalCharacter],
+    oq: &[u32],
+    ot: &[u32],
+    mapping: &mut Vec<(u32, u32)>,
+    a: &mut AugmentScratch,
+) -> usize {
+    let (nq, nt) = (sq.len(), st.len());
+    if mapping.len() == nq.min(nt) {
+        return 0;
+    }
+    a.mq.clear();
+    a.mq.resize(nq, 0);
+    a.mt.clear();
+    a.mt.resize(nt, 0);
+    a.inv_q.clear();
+    a.inv_q.resize(nq, 0);
+    a.hi_j.clear();
+    a.hi_j.resize(nq, 0);
+    for (i, &r) in oq.iter().enumerate() {
+        a.inv_q[r as usize] = i as u32;
+    }
+    for &(i, j) in mapping.iter() {
+        a.mq[i as usize] = j + 1;
+        a.mt[j as usize] = i + 1;
+    }
+    let mut budget = 64 * (nq + nt) + 1024;
+    let mut gain = 0;
+    'passes: for pass in 0..2 {
+        // exclusive upper end of the T window in string order
+        let mut hi = nt as u32;
+        for i in (0..nq).rev() {
+            a.hi_j[i] = hi;
+            if a.mq[i] != 0 {
+                hi = a.mq[i] - 1;
+            }
+        }
+        let mut lo_j = 0u32; // first allowed T position
+        for i in 0..nq {
+            if a.mq[i] != 0 {
+                lo_j = a.mq[i];
+                continue;
+            }
+            let hi_j = a.hi_j[i];
+            if lo_j >= hi_j {
+                continue;
+            }
+            // window in the complementary order
+            let r = oq[i] as usize;
+            let mut lo_o = 0u32;
+            let mut x = r;
+            while x > 0 {
+                x -= 1;
+                let img = a.mq[a.inv_q[x] as usize];
+                if img != 0 {
+                    lo_o = ot[img as usize - 1] + 1;
+                    break;
+                }
+            }
+            let mut hi_o = nt as u32;
+            let mut y = r + 1;
+            while y < nq {
+                let img = a.mq[a.inv_q[y] as usize];
+                if img != 0 {
+                    hi_o = ot[img as usize - 1];
+                    break;
+                }
+                y += 1;
+            }
+            let work = (r - x) + (y - r) + (hi_j - lo_j) as usize;
+            if work > budget {
+                break 'passes;
+            }
+            budget -= work;
+            if lo_o >= hi_o {
+                continue;
+            }
+            for j in lo_j..hi_j {
+                let ju = j as usize;
+                if a.mt[ju] == 0
+                    && (lo_o..hi_o).contains(&ot[ju])
+                    && (pass == 1 || sq[i].char == st[ju].char)
+                {
+                    a.mq[i] = j + 1;
+                    a.mt[ju] = i as u32 + 1;
+                    gain += 1 + usize::from(sq[i].char == st[ju].char);
+                    lo_j = j + 1;
+                    break;
+                }
+            }
+        }
+    }
+    if gain > 0 {
+        mapping.clear();
+        mapping.extend(
+            a.mq.iter()
+                .enumerate()
+                .filter(|(_, &img)| img != 0)
+                .map(|(i, &img)| (i as u32, img - 1)),
+        );
+    }
+    gain
 }
 
 /// Outcome of one alignment.
@@ -263,17 +396,27 @@ pub struct TraversalUb {
     pub dist: usize,
     /// Cost of the edit mapping found: `TED <= ub`.
     pub ub: usize,
-    /// Aligned pairs / pairs kept in the mapping.
+    /// Number of aligned pairs.
     pub aligned: usize,
+    /// Size of the mapping left in `scratch.mapping` (only meaningful when a
+    /// mapping was requested or the augmentation ran).
     pub kept: usize,
+}
+
+/// What [`traversal_upper_bound`] should do beyond the plain bound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MappingOpts {
+    /// Leave the mapping in `scratch.mapping`.
+    pub want_mapping: bool,
+    /// Greedily extend the mapping with further consistent pairs when its
+    /// cost is still above this value (`Some(k)` for an accept test at `k`,
+    /// `Some(0)` for "always").
+    pub augment_above: Option<usize>,
 }
 
 /// One alignment of the strings `sq`, `st` (same traversal kind, `oq`/`ot` =
 /// their [`other_ranks`]) at structural tolerance `tol`, turned into an edit
 /// mapping. `None` if the strings are further apart than `tol`.
-///
-/// With `want_mapping` the kept pairs are `scratch.pairs[x]` for `x` in
-/// `scratch.chain.kept`.
 pub fn traversal_upper_bound(
     sq: &[TraversalCharacter],
     st: &[TraversalCharacter],
@@ -281,24 +424,46 @@ pub fn traversal_upper_bound(
     ot: &[u32],
     tol: usize,
     scratch: &mut UbScratch,
-    want_mapping: bool,
+    opts: MappingOpts,
 ) -> Option<TraversalUb> {
     debug_assert!(sq.len() == oq.len() && st.len() == ot.len());
     let dist = align(sq, st, tol, &mut scratch.frontier, &mut scratch.pairs);
     if dist == usize::MAX {
         return None;
     }
-    let weight = scratch.chain.best_chain(&scratch.pairs, sq, st, oq, ot, want_mapping);
+    let mut weight = scratch.chain.best_chain(&scratch.pairs, sq, st, oq, ot, false);
+    let total = sq.len() + st.len();
+    let augment = opts.augment_above.is_some_and(|limit| total - weight > limit);
+    if opts.want_mapping || augment {
+        let w2 = scratch.chain.best_chain(&scratch.pairs, sq, st, oq, ot, true);
+        debug_assert_eq!(w2, weight);
+        scratch.mapping.clear();
+        let pairs = &scratch.pairs;
+        scratch.mapping.extend(scratch.chain.kept.iter().map(|&x| pairs[x as usize]));
+        if augment {
+            weight += augment_mapping(sq, st, oq, ot, scratch);
+        }
+    }
     Some(TraversalUb {
         dist,
-        ub: sq.len() + st.len() - weight,
+        ub: total - weight,
         aligned: scratch.pairs.len(),
-        kept: if want_mapping { scratch.chain.kept.len() } else { 0 },
+        kept: scratch.mapping.len(),
     })
 }
 
-/// The mapping of the last [`traversal_upper_bound`] call with
-/// `want_mapping`, as `(preorder rank in Q, preorder rank in T)` pairs.
+fn augment_mapping(
+    sq: &[TraversalCharacter],
+    st: &[TraversalCharacter],
+    oq: &[u32],
+    ot: &[u32],
+    scratch: &mut UbScratch,
+) -> usize {
+    augment(sq, st, oq, ot, &mut scratch.mapping, &mut scratch.aug)
+}
+
+/// The mapping of the last [`traversal_upper_bound`] call that asked for it,
+/// as `(preorder rank in Q, preorder rank in T)` pairs.
 pub fn mapping_in_preorder(
     kind: TraversalKind,
     oq: &[u32],
@@ -307,11 +472,9 @@ pub fn mapping_in_preorder(
 ) -> Vec<(u32, u32)> {
     let (nq, nt) = (oq.len() as u32, ot.len() as u32);
     scratch
-        .chain
-        .kept
+        .mapping
         .iter()
-        .map(|&x| {
-            let (i, j) = scratch.pairs[x as usize];
+        .map(|&(i, j)| {
             match kind {
                 TraversalKind::Preorder => (i, j),
                 TraversalKind::ReversedPostorder => (nq - 1 - i, nt - 1 - j),
@@ -332,6 +495,9 @@ pub struct UbStrategy {
     pub tighten: bool,
     /// Maximal number of tolerances tried (>= 1; the last one is always `k`).
     pub max_rungs: u32,
+    /// Greedily extend a mapping that is not yet good enough (see
+    /// [`MappingOpts::augment_above`]).
+    pub augment: bool,
 }
 
 impl Default for UbStrategy {
@@ -339,7 +505,8 @@ impl Default for UbStrategy {
         Self {
             second_traversal: true,
             tighten: true,
-            max_rungs: 3,
+            max_rungs: 2,
+            augment: true,
         }
     }
 }
@@ -413,7 +580,11 @@ pub fn upper_bound(
                 (&q.first_traversal, &t.first_traversal, &rq.first, &rt.first)
             };
             res.alignments += 1;
-            match traversal_upper_bound(sq, st, oq, ot, tol, scratch, false) {
+            let opts = MappingOpts {
+                want_mapping: false,
+                augment_above: strategy.augment.then_some(k),
+            };
+            match traversal_upper_bound(sq, st, oq, ot, tol, scratch, opts) {
                 Some(u) if u.dist <= tol => {
                     res.ub = res.ub.min(u.ub);
                     if res.ub <= k {

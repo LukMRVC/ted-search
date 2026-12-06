@@ -235,7 +235,7 @@ fn other_ranks_match_the_tree() {
 fn every_mapping_is_valid_and_ub_is_at_least_ted() {
     let mut scratch = UbScratch::default();
     let (mut oq, mut ot) = (Vec::new(), Vec::new());
-    let (mut produced, mut tight, mut partial) = (0usize, 0usize, 0usize);
+    let (mut produced, mut tight, mut partial, mut augmented) = (0usize, 0usize, 0usize, 0usize);
     for (a, b) in pairs(11, 4000, 13) {
         let ted = exact_ted(&a, &b);
         let (fa, fb) = (facts(&a), facts(&b));
@@ -244,15 +244,9 @@ fn every_mapping_is_valid_and_ub_is_at_least_ted() {
             other_ranks(kind, &ia.first_traversal, &mut oq);
             other_ranks(kind, &ib.first_traversal, &mut ot);
             for tol in [0usize, 1, 2, 4, 8, 26] {
-                let Some(u) = traversal_upper_bound(
-                    &ia.first_traversal,
-                    &ib.first_traversal,
-                    &oq,
-                    &ot,
-                    tol,
-                    &mut scratch,
-                    true,
-                ) else {
+                let (sa, sb) = (&ia.first_traversal, &ib.first_traversal);
+                let plain = MappingOpts { want_mapping: true, augment_above: None };
+                let Some(u) = traversal_upper_bound(sa, sb, &oq, &ot, tol, &mut scratch, plain) else {
                     continue;
                 };
                 let m = mapping_in_preorder(kind, &oq, &ot, &scratch);
@@ -261,20 +255,20 @@ fn every_mapping_is_valid_and_ub_is_at_least_ted() {
                 assert_eq!(cost, u.ub, "reported cost differs from the mapping's cost");
                 assert!(u.ub >= ted, "UB {} < TED {ted}", u.ub);
                 // the weight-only path must agree with the reconstructing one
-                let again = traversal_upper_bound(
-                    &ia.first_traversal,
-                    &ib.first_traversal,
-                    &oq,
-                    &ot,
-                    tol,
-                    &mut scratch,
-                    false,
-                )
-                .unwrap();
+                let again =
+                    traversal_upper_bound(sa, sb, &oq, &ot, tol, &mut scratch, MappingOpts::default()).unwrap();
                 assert_eq!(again.ub, u.ub);
+                // greedy augmentation: still a valid mapping, never worse
+                let aug = MappingOpts { want_mapping: true, augment_above: Some(0) };
+                let v = traversal_upper_bound(sa, sb, &oq, &ot, tol, &mut scratch, aug).unwrap();
+                let m = mapping_in_preorder(kind, &oq, &ot, &scratch);
+                let cost = check_mapping(&fa, &fb, &m);
+                assert_eq!(cost, v.ub, "augmented: reported cost differs from the mapping's cost");
+                assert!(v.ub >= ted && v.ub <= u.ub, "augmented UB {} vs {} / TED {ted}", v.ub, u.ub);
                 produced += 1;
                 tight += usize::from(u.ub == ted);
                 partial += usize::from(u.kept < u.aligned);
+                augmented += usize::from(v.ub < u.ub);
             }
         }
     }
@@ -282,16 +276,17 @@ fn every_mapping_is_valid_and_ub_is_at_least_ted() {
     assert!(produced > 20_000, "{produced}");
     assert!(tight * 4 > produced, "{tight}/{produced}");
     assert!(partial > 1000, "{partial}");
+    assert!(augmented > 1000, "{augmented}");
 }
 
 #[test]
 fn accept_never_fires_above_the_threshold() {
     let strategies = [
-        UbStrategy { second_traversal: false, tighten: false, max_rungs: 1 },
-        UbStrategy { second_traversal: true, tighten: false, max_rungs: 1 },
-        UbStrategy { second_traversal: true, tighten: true, max_rungs: 2 },
+        UbStrategy { second_traversal: false, tighten: false, max_rungs: 1, augment: false },
+        UbStrategy { second_traversal: true, tighten: false, max_rungs: 1, augment: true },
+        UbStrategy { second_traversal: true, tighten: true, max_rungs: 2, augment: false },
         UbStrategy::default(),
-        UbStrategy { second_traversal: true, tighten: true, max_rungs: 64 },
+        UbStrategy { second_traversal: true, tighten: true, max_rungs: 64, augment: true },
     ];
     let selections = [
         (TraversalKind::ReversedPreorder, TraversalKind::Preorder),

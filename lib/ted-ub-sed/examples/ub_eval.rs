@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use ted_base::{LowerBoundMethod, TraversalKind, TraversalSelection};
 use ted_lb_sed_struct::StringStructAlgorithm;
-use ted_ub_sed::{traversal_upper_bound, upper_bound, TreeRanks, UbScratch, UbStrategy};
+use ted_ub_sed::{traversal_upper_bound, upper_bound, MappingOpts, TreeRanks, UbScratch, UbStrategy};
 use ted_verify::{ted_k, TopDiffIndex};
 use tree_parsing::{parse_dataset, parse_queries, LabelDict};
 
@@ -89,13 +89,52 @@ fn main() {
         verify_ms
     );
 
+    // What would recording the frontier for EVERY candidate cost? Two-row DP
+    // vs frontier-recording DP on the first traversal of all window pairs,
+    // measured back-to-back, twice (A B A B).
+    {
+        use ted_lb_sed_struct::align::{frontier_distance, FrontierScratch};
+        use ted_lb_sed_struct::bounded_string_edit_distance_with_structure as two_row;
+        let mut fs = FrontierScratch::new();
+        let mut line = String::from("first-traversal DP over the whole window, ms (two-row / recording):");
+        for _ in 0..2 {
+            for recording in [false, true] {
+                let t0 = Instant::now();
+                let mut sum = 0usize;
+                for (qi, (k, q)) in queries.iter().enumerate().take(max_q) {
+                    let n = q.count();
+                    let lo = sizes.partition_point(|&s| s < n.saturating_sub(*k));
+                    let hi = sizes.partition_point(|&s| s <= n + *k);
+                    let a = &qpre[qi].first_traversal;
+                    for t in lo..hi {
+                        let b = &pre[t].first_traversal;
+                        let (x, y) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+                        let d = if recording { frontier_distance(x, y, *k, &mut fs) } else { two_row(x, y, *k) };
+                        sum += usize::from(d <= *k);
+                    }
+                }
+                line += &format!(" {:.0}{}", t0.elapsed().as_secs_f64() * 1e3, if recording { " |" } else { " /" });
+                std::hint::black_box(sum);
+            }
+        }
+        println!("{line}");
+    }
+
+    let st = |second_traversal, tighten, max_rungs, augment| UbStrategy {
+        second_traversal,
+        tighten,
+        max_rungs,
+        augment,
+    };
     let strategies: Vec<(&str, UbStrategy)> = vec![
-        ("first@k", UbStrategy { second_traversal: false, tighten: false, max_rungs: 1 }),
-        ("both@k", UbStrategy { second_traversal: true, tighten: false, max_rungs: 1 }),
-        ("first, lb|k", UbStrategy { second_traversal: false, tighten: true, max_rungs: 2 }),
-        ("both, lb|k", UbStrategy { second_traversal: true, tighten: true, max_rungs: 2 }),
-        ("both, lb|2lb+1|k", UbStrategy { second_traversal: true, tighten: true, max_rungs: 3 }),
-        ("both, full ladder", UbStrategy { second_traversal: true, tighten: true, max_rungs: 64 }),
+        ("first@k", st(false, false, 1, false)),
+        ("both@k", st(true, false, 1, false)),
+        ("both, lb|k", st(true, true, 2, false)),
+        ("both, full ladder", st(true, true, 64, false)),
+        ("first@k +augment", st(false, false, 1, true)),
+        ("both@k +augment", st(true, false, 1, true)),
+        ("both, lb|k +augment (default)", st(true, true, 2, true)),
+        ("both, full ladder +augment", st(true, true, 64, true)),
     ];
     let mut scratch = UbScratch::default();
     let mut rq = TreeRanks::default();
@@ -103,6 +142,7 @@ fn main() {
     println!("| strategy | accepted | of true results | exact (LB=UB) | alignments | time ms |");
     println!("|---|---:|---:|---:|---:|---:|");
     for (name, st) in &strategies {
+        let st = st;
         let (mut acc, mut exact, mut aligns) = (0usize, 0usize, 0u64);
         let t0 = Instant::now();
         let mut cur_q = usize::MAX;
@@ -153,17 +193,18 @@ fn main() {
         rt.compute(sel, &pre[p.t]);
         rt.ensure_second(sel, &pre[p.t]);
         let (q, t) = (&qpre[p.q], &pre[p.t]);
-        let mut ub_at = |tol: usize| {
-            let a = traversal_upper_bound(&q.first_traversal, &t.first_traversal, &rq.first, &rt.first, tol, &mut scratch, false);
-            let b = traversal_upper_bound(&q.second_traversal, &t.second_traversal, &rq.second, &rt.second, tol, &mut scratch, false);
+        let mut ub_at = |tol: usize, augment: bool| {
+            let o = MappingOpts { want_mapping: false, augment_above: augment.then_some(0) };
+            let a = traversal_upper_bound(&q.first_traversal, &t.first_traversal, &rq.first, &rt.first, tol, &mut scratch, o);
+            let b = traversal_upper_bound(&q.second_traversal, &t.second_traversal, &rq.second, &rt.second, tol, &mut scratch, o);
             a.map_or(usize::MAX, |u| u.ub).min(b.map_or(usize::MAX, |u| u.ub))
         };
-        let ub_k = ub_at(k);
-        // best over the whole ladder of tolerances
-        let mut ub_best = ub_k;
+        let ub_k = ub_at(k, false);
+        // best over the whole ladder of tolerances, with augmentation
+        let mut ub_best = ub_at(k, true);
         let mut tol = p.lb;
         while tol < k {
-            ub_best = ub_best.min(ub_at(tol));
+            ub_best = ub_best.min(ub_at(tol, true));
             tol = 2 * tol + 1;
         }
         assert!(ub_k >= p.ted && ub_best >= p.ted, "UB < TED q={} t={}", p.q, p.t);
@@ -174,7 +215,7 @@ fn main() {
         }
     }
     println!("UB - TED on true results (0, 1, 2, 3, 4, 5-9, >=10, none):");
-    println!("  tolerance k (LB's alignment), both traversals: {hist_k:?}");
-    println!("  best over tolerance ladder, both traversals:   {hist_best:?}");
-    println!("  ... of those, results NOT accepted (UB > k):   {slack_not_accepted:?}");
+    println!("  plain: tolerance k (LB's alignment), both traversals:      {hist_k:?}");
+    println!("  best: tolerance ladder + augmentation, both traversals:   {hist_best:?}");
+    println!("  ... of those, results NOT accepted (best UB > k):         {slack_not_accepted:?}");
 }
