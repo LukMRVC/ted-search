@@ -427,11 +427,11 @@ Single runs (not alternated, same noisy machine), ms per 100 queries:
 
 | dataset | baseline (reference run): filter / total | segments: candidate + filter / total |
 |---|---:|---:|
-| sentiment | 5103 / 10128 | 662 + 6407 / 13834 |
+| sentiment | 5103 / 10128 | 662 + 6407 / 13834; rerun 349 + 3431 / 7217 |
 | sentiment, `--segment-min-len 2` | | 16 + 3378 / 6819 |
-| ptb | 4909 / 15546 | 496 + 4098 / 13013 |
+| ptb | 4909 / 15546 | 496 + 4098 / 13013; rerun 446 + 3768 / 12149 |
 | ptb, `--segment-min-len 2` | | 10 + 3730 / 11757 |
-| treefam | 470 / 8202 | 231 + 569 / 9366 |
+| treefam | 470 / 8202 | 231 + 569 / 9366; rerun 209 + 467 / 8111 |
 
 On sentiment, ptb and treefam the differences between runs of the *same*
 filter work (e.g. sentiment filter phase 5103 vs 6407 vs 3378 ms for
