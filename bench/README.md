@@ -98,3 +98,14 @@ register it in `bin/ted-search-cli/src/verify_mode.rs` on the
 `SearchEngine::builder(...)` next to the existing `filter_boxed` call, and give
 it a method name in `cli.rs`. Check soundness by running the new method and
 `none` on `sentiment,rna` - `run_bench.sh` reports `DIFFERS` if results differ.
+
+## 5. Upper-bound accept (`--ub-accept`)
+
+`EXTRA_ARGS="--ub-accept" bench/run_bench.sh <datasets_dir> <out_dir> rna,treefam sed-struct`
+runs the pipeline with the accept filter of `docs/ub-accept.md`: pairs for which
+an edit mapping of cost <= tau can be read off the `sed-struct` alignment are
+counted as `accepted` (stats.csv) and skip exact TED, so `verified` drops while
+`results` must stay identical (compare the `*_results.csv` of a run without the
+flag). `cargo run --release -p ted-ub-sed --example ub_eval -- <trees_sorted.bracket> <query.csv>`
+prints the accept rate per strategy, the `UB - TED` distribution and the cost of
+the filter for one dataset. Numbers: `bench/results/ub-accept-02.md`.
