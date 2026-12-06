@@ -95,20 +95,27 @@ pub fn other_ranks(kind: TraversalKind, s: &[TraversalCharacter], out: &mut Vec<
     }
 }
 
-/// Complementary ranks of both traversal strings of one tree.
+/// Complementary ranks of both traversal strings of one tree. The second one
+/// is only computed when an alignment of the second traversal is requested.
 #[derive(Debug, Default, Clone)]
 pub struct TreeRanks {
     pub first: Vec<u32>,
     pub second: Vec<u32>,
+    second_valid: bool,
 }
 
 impl TreeRanks {
-    pub fn compute(&mut self, sel: TraversalSelection, idx: &StringStructEDIndex, second: bool) {
+    /// Ranks of the first traversal now, of the second one on demand
+    /// ([`ensure_second`](Self::ensure_second)).
+    pub fn compute(&mut self, sel: TraversalSelection, idx: &StringStructEDIndex) {
         other_ranks(sel.first, &idx.first_traversal, &mut self.first);
-        if second {
+        self.second_valid = false;
+    }
+
+    pub fn ensure_second(&mut self, sel: TraversalSelection, idx: &StringStructEDIndex) {
+        if !self.second_valid {
             other_ranks(sel.second, &idx.second_traversal, &mut self.second);
-        } else {
-            self.second.clear();
+            self.second_valid = true;
         }
     }
 }
@@ -351,8 +358,8 @@ pub struct UbResult {
 }
 
 /// Searches for an edit mapping of cost `<= k` between the trees behind `q`
-/// and `t` (their two `sed-struct` traversal strings with the ranks `rq`,
-/// `rt` computed for the same traversal kinds). Stops at the first mapping of cost `<= k`.
+/// and `t` (their two `sed-struct` traversal strings of kinds `sel`; `rq`, `rt`
+/// = [`TreeRanks::compute`] of each). Stops at the first mapping of cost `<= k`.
 ///
 /// `lb_hint` must be a valid lower bound of TED (0 is always fine; the value
 /// returned by the `sed-struct` lower bound at threshold `k` is the natural
@@ -369,9 +376,10 @@ pub struct UbResult {
 #[allow(clippy::too_many_arguments)]
 pub fn upper_bound(
     q: &StringStructEDIndex,
-    rq: &TreeRanks,
+    rq: &mut TreeRanks,
     t: &StringStructEDIndex,
-    rt: &TreeRanks,
+    rt: &mut TreeRanks,
+    sel: TraversalSelection,
     k: usize,
     lb_hint: usize,
     strategy: UbStrategy,
@@ -398,6 +406,8 @@ pub fn upper_bound(
                 break;
             }
             let (sq, st, oq, ot) = if second {
+                rq.ensure_second(sel, q);
+                rt.ensure_second(sel, t);
                 (&q.second_traversal, &t.second_traversal, &rq.second, &rt.second)
             } else {
                 (&q.first_traversal, &t.first_traversal, &rq.first, &rt.first)

@@ -110,10 +110,10 @@ fn main() {
             let k = queries[p.q].0;
             if p.q != cur_q {
                 cur_q = p.q;
-                rq.compute(sel, &qpre[p.q], true);
+                rq.compute(sel, &qpre[p.q]);
             }
-            rt.compute(sel, &pre[p.t], st.second_traversal);
-            let r = upper_bound(&qpre[p.q], &rq, &pre[p.t], &rt, k, p.lb, *st, &mut scratch);
+            rt.compute(sel, &pre[p.t]);
+            let r = upper_bound(&qpre[p.q], &mut rq, &pre[p.t], &mut rt, sel, k, p.lb, *st, &mut scratch);
             aligns += r.alignments as u64;
             if r.ub <= k {
                 assert!(p.ted <= k, "FALSE ACCEPT q={} t={} ub={} k={k}", p.q, p.t, r.ub);
@@ -147,9 +147,11 @@ fn main() {
         }
         if p.q != cur_q {
             cur_q = p.q;
-            rq.compute(sel, &qpre[p.q], true);
+            rq.compute(sel, &qpre[p.q]);
+            rq.ensure_second(sel, &qpre[p.q]);
         }
-        rt.compute(sel, &pre[p.t], true);
+        rt.compute(sel, &pre[p.t]);
+        rt.ensure_second(sel, &pre[p.t]);
         let (q, t) = (&qpre[p.q], &pre[p.t]);
         let mut ub_at = |tol: usize| {
             let a = traversal_upper_bound(&q.first_traversal, &t.first_traversal, &rq.first, &rt.first, tol, &mut scratch, false);

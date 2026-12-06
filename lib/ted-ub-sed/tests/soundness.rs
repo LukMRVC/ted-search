@@ -307,8 +307,8 @@ fn accept_never_fires_above_the_threshold() {
         let sel = TraversalSelection { first, second };
         let algo = StringStructAlgorithm::new(first, second);
         let (ia, ib) = (index(&a, first, second), index(&b, first, second));
-        ra.compute(sel, &ia, true);
-        rb.compute(sel, &ib, true);
+        ra.compute(sel, &ia);
+        rb.compute(sel, &ib);
         for k in [0usize, 1, 2, 3, 5, 8, 13, 30] {
             let lb = algo.lower_bound(&ia, &ib, k);
             if lb > k {
@@ -318,7 +318,7 @@ fn accept_never_fires_above_the_threshold() {
             results += usize::from(ted <= k);
             for (s, st) in strategies.iter().enumerate() {
                 for hint in [0, lb] {
-                    let r = upper_bound(&ia, &ra, &ib, &rb, k, hint, *st, &mut scratch);
+                    let r = upper_bound(&ia, &mut ra, &ib, &mut rb, sel, k, hint, *st, &mut scratch);
                     assert!(r.ub >= ted, "UB {} < TED {ted}", r.ub);
                     if r.ub <= k {
                         assert!(ted <= k, "accepted a pair with TED {ted} > k {k}");

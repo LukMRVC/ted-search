@@ -113,6 +113,14 @@ pub struct Cli {
     #[arg(long = "prebuild-verify-index", requires = "verify")]
     pub prebuild_verify_index: bool,
 
+    /// With --verify: accept results without exact TED when an edit mapping
+    /// of cost <= k can be read off the sed-struct alignment (upper bound,
+    /// docs/ub-accept.md). With method sed-struct the lower bound and the
+    /// upper bound share one filter; with any other method an accept-only
+    /// filter (using the --sed-traversal-* strings) is appended to the chain.
+    #[arg(long = "ub-accept", requires = "verify")]
+    pub ub_accept: bool,
+
     /// CSV query delimiter
     #[clap(long, default_value_t = ';')]
     pub delimiter: char,

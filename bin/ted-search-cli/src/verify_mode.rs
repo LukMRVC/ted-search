@@ -29,6 +29,33 @@ pub fn run(
     // ---- build (never part of query time) ----
     let build_start = Instant::now();
     let mut builder = SearchEngine::builder(data);
+    // --ub-accept (docs/ub-accept.md): for sed-struct one combined filter
+    // (reject by lower bound, accept by upper bound, shared index) replaces
+    // the plain lower-bound filter; otherwise the method's own filter is
+    // registered here and an accept-only filter is appended after it.
+    let mut algorithm = algorithm;
+    if cli.ub_accept {
+        let combined = cli.method == crate::cli::LowerBoundMethods::SEDStruct;
+        let own = algorithm.take().filter(|_| !combined).map(|a| a.into_filter(data));
+        let ub = ted_search::SedStructUbFilter::new(
+            cli.sed_traversal_first.into(),
+            cli.sed_traversal_second.into(),
+            data,
+            combined,
+        );
+        match (own.transpose(), ub) {
+            (Ok(own), Ok(ub)) => {
+                if let Some(f) = own {
+                    builder.filter_boxed(f);
+                }
+                builder.filter(ub);
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("{}", format!("Filter preprocessing failed: {e}").red());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     if let Some(algo) = algorithm {
         match algo.into_filter(data) {
             Ok(f) => {

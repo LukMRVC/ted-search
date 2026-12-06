@@ -506,6 +506,7 @@ dependencies = [
  "ted-lb-sed-exact",
  "ted-lb-sed-struct",
  "ted-lb-structural",
+ "ted-ub-sed",
  "ted-verify",
  "tree-parsing",
 ]

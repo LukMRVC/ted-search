@@ -4,6 +4,9 @@ pub use engine::{
     QueryStats, SearchEngine, SearchEngineBuilder, WindowSource,
 };
 pub use ted_verify::{ted_k, TopDiffIndex};
+mod ub_accept;
+pub use ub_accept::SedStructUbFilter;
+pub use ted_ub_sed::UbStrategy;
 pub use ted_base::{AlgorithmFactory, AlgorithmType, LowerBoundMethod, TraversalKind};
 use ted_lb_bib::BinaryBranchAlgorithm;
 pub use ted_lb_bib::BinaryBranchFactory;
