@@ -100,6 +100,15 @@ pub struct SegmentConfig {
     /// Require `2^level - k` distinct matching segments (counting form of the
     /// pigeonhole argument) instead of just one. Off is only for measurements.
     pub count_filter: bool,
+    /// Use up to this many levels above the minimal one `ceil(log2(k+1))`
+    /// (per data size `n`, as far as `2^level <= n` and `level <= max_level`):
+    /// more and shorter segments, of which `2^level - k` must match.
+    pub extra_levels: u32,
+    /// Do not probe partitions whose segments would be shorter than this
+    /// (`n / 2^level < min_seg_len`): extra levels are dropped first, and if
+    /// the minimal level is still too fine the trees of that size are returned
+    /// unfiltered. `1` = probe everything.
+    pub min_seg_len: usize,
 }
 
 impl Default for SegmentConfig {
@@ -110,6 +119,8 @@ impl Default for SegmentConfig {
             mode: ProbeMode::Auto,
             payload_test: true,
             count_filter: true,
+            extra_levels: 0,
+            min_seg_len: 1,
         }
     }
 }
@@ -125,6 +136,9 @@ pub struct SegmentStats {
     /// Candidates returned unfiltered because the tree has fewer than
     /// `2^level` nodes.
     pub fallback_small: AtomicU64,
+    /// Candidates returned unfiltered because their segments would be shorter
+    /// than `min_seg_len`.
+    pub fallback_short: AtomicU64,
     /// Candidates returned unfiltered because the query needs a level above
     /// `max_level`.
     pub fallback_level: AtomicU64,
@@ -147,6 +161,7 @@ pub struct SegmentStatsSnapshot {
     pub window: u64,
     pub candidates: u64,
     pub fallback_small: u64,
+    pub fallback_short: u64,
     pub fallback_level: u64,
     pub fallback_level_queries: u64,
     pub probes: u64,
@@ -163,6 +178,7 @@ impl SegmentStats {
             window: g(&self.window),
             candidates: g(&self.candidates),
             fallback_small: g(&self.fallback_small),
+            fallback_short: g(&self.fallback_short),
             fallback_level: g(&self.fallback_level),
             fallback_level_queries: g(&self.fallback_level_queries),
             probes: g(&self.probes),
@@ -178,6 +194,7 @@ impl SegmentStats {
             &self.window,
             &self.candidates,
             &self.fallback_small,
+            &self.fallback_short,
             &self.fallback_level,
             &self.fallback_level_queries,
             &self.probes,
@@ -309,7 +326,17 @@ impl SegmentSource {
         if cfg.mirror {
             indexes.push(SegmentIndex::build(trees, cfg.max_level, true, &pw));
         }
-        let name = format!("segments(L={}{})", cfg.max_level, if cfg.mirror { ",mirror" } else { "" });
+        let mut name = format!("segments(L={}", cfg.max_level);
+        if cfg.mirror {
+            name.push_str(",mirror");
+        }
+        if cfg.extra_levels > 0 {
+            name.push_str(&format!(",extra={}", cfg.extra_levels));
+        }
+        if cfg.min_seg_len > 1 {
+            name.push_str(&format!(",minlen={}", cfg.min_seg_len));
+        }
+        name.push(')');
         Self {
             cfg,
             sizes,
@@ -339,21 +366,11 @@ impl SegmentSource {
         }
     }
 
-    /// One pass of one index over the trees `lo..hi` (all of size `>= m`):
-    /// fills `marks` (indexed by `tree - lo`).
-    #[allow(clippy::too_many_arguments)]
-    fn pass(
-        &self,
-        idx: &SegmentIndex,
-        pre: &Pre,
-        k: usize,
-        level: u32,
-        lo: usize,
-        hi: usize,
-        marks: &mut Marks,
-    ) {
-        let m = 1usize << level;
-        let tau = if self.cfg.count_filter { m - k } else { 1 };
+    /// One pass of one index over the trees `lo..hi` (all of size
+    /// `>= 2^base_level`): clears `ok[tree - lo]` for every tree that fails the
+    /// test of this index.
+    fn pass(&self, idx: &SegmentIndex, pre: &Pre, k: usize, base_level: u32, lo: usize, hi: usize, ok: &mut [bool]) {
+        let mut marks = Marks { cnt: vec![0; hi - lo], last: vec![0; hi - lo], good: vec![false; hi - lo] };
         let nq = pre.len() as i64;
         let ki = k as i64;
         // substring tables of the query, one per fragment length, built lazily:
@@ -364,13 +381,33 @@ impl SegmentSource {
         let mut id = lo;
         while id < hi {
             let n = self.sizes[id] as usize;
-            let grp_end = id + self.sizes[id..hi].partition_point(|&s| s as usize == n);
-            id = grp_end;
+            let grp = id..id + self.sizes[id..hi].partition_point(|&s| s as usize == n);
+            id = grp.end;
+            // level for this size: minimal, plus extra levels while they fit
+            let mut level = base_level;
+            while level < base_level + self.cfg.extra_levels
+                && level < self.cfg.max_level
+                && (2usize << level) <= n
+                && (n >> (level + 1)) >= self.cfg.min_seg_len
+            {
+                level += 1;
+            }
+            if (n >> level) < self.cfg.min_seg_len {
+                // segments too short to be worth probing: keep the trees
+                if !idx.mirrored {
+                    self.stats.fallback_short.fetch_add(grp.len() as u64, Ordering::Relaxed);
+                }
+                continue;
+            }
+            let m = 1usize << level;
+            let tau = if self.cfg.count_filter { m - k } else { 1 };
             let ni = n as i64;
             let big_d = nq - ni; // D = |Q| - |T|
             let slack = ki - big_d.abs();
             if slack < 0 {
-                continue; // outside the size window: cannot be a result
+                // outside the size window: cannot be a result
+                ok[grp.start - lo..grp.end - lo].fill(false);
+                continue;
             }
             // all d with |d| + |D - d| <= k
             let d_lo = big_d.min(0) - slack / 2;
@@ -471,6 +508,9 @@ impl SegmentSource {
                     }
                 }
             }
+            for t in grp.start - lo..grp.end - lo {
+                ok[t] &= marks.cnt[t] as usize >= tau && marks.good[t];
+            }
         }
         let s = &self.stats;
         s.probes.fetch_add(probes, Ordering::Relaxed);
@@ -509,19 +549,10 @@ impl CandidateSource for SegmentSource {
         out.extend(window.start as u32..lo as u32);
         s.fallback_small.fetch_add((lo - window.start) as u64, Ordering::Relaxed);
         if lo < hi {
-            let tau = if self.cfg.count_filter { (m - k) as u16 } else { 1 };
             let mut keep: Vec<bool> = vec![true; hi - lo];
             for idx in &self.indexes {
                 let pre = Pre::new(query.tree, idx.mirrored);
-                let mut marks = Marks {
-                    cnt: vec![0; hi - lo],
-                    last: vec![0; hi - lo],
-                    good: vec![false; hi - lo],
-                };
-                self.pass(idx, &pre, k, level, lo, hi, &mut marks);
-                for (t, kp) in keep.iter_mut().enumerate() {
-                    *kp &= marks.cnt[t] >= tau && marks.good[t];
-                }
+                self.pass(idx, &pre, k, level, lo, hi, &mut keep);
             }
             out.extend(keep.iter().enumerate().filter(|(_, &kp)| kp).map(|(t, _)| (lo + t) as u32));
         }

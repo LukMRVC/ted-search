@@ -83,6 +83,8 @@ pub fn run(
                 mirror: cli.segment_mirror,
                 count_filter: !cli.segment_no_count_filter,
                 payload_test: !cli.segment_no_payload_test,
+                extra_levels: cli.segment_extra_levels,
+                min_seg_len: cli.segment_min_len.max(1),
                 ..Default::default()
             },
         );
@@ -180,11 +182,12 @@ pub fn run(
             info.trees, info.max_level, info.mirror, info.entries, info.groups, info.bytes, info.build_ms
         );
         println!(
-            "segments-query: queries {} window {} candidates {} fallback_small {} fallback_level {} fallback_level_queries {} probes {} scanned {} hash_hits {} payload_hits {} cand_ms {:.1}",
+            "segments-query: queries {} window {} candidates {} fallback_small {} fallback_short {} fallback_level {} fallback_level_queries {} probes {} scanned {} hash_hits {} payload_hits {} cand_ms {:.1}",
             st.queries / runs,
             st.window / runs,
             st.candidates / runs,
             st.fallback_small / runs,
+            st.fallback_short / runs,
             st.fallback_level / runs,
             st.fallback_level_queries / runs,
             st.probes / runs,

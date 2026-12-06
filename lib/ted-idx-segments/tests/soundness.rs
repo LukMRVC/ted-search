@@ -291,6 +291,14 @@ fn configs() -> Vec<SegmentConfig> {
     }
     v.push(SegmentConfig { payload_test: false, ..Default::default() });
     v.push(SegmentConfig { count_filter: false, ..Default::default() });
+    for extra_levels in [1, 2, 5] {
+        for mirror in [false, true] {
+            v.push(SegmentConfig { extra_levels, mirror, ..Default::default() });
+        }
+    }
+    v.push(SegmentConfig { extra_levels: 3, max_level: 4, mode: ProbeMode::Scan, ..Default::default() });
+    v.push(SegmentConfig { min_seg_len: 2, ..Default::default() });
+    v.push(SegmentConfig { min_seg_len: 4, extra_levels: 2, mirror: true, ..Default::default() });
     v
 }
 

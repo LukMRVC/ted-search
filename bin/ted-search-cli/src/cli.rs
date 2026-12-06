@@ -174,6 +174,16 @@ pub struct Cli {
     #[arg(long = "segment-mirror", default_value_t = false)]
     pub segment_mirror: bool,
 
+    /// With --source segments: use up to this many levels above the minimal
+    /// one (finer segments, more of them must match)
+    #[arg(long = "segment-extra-levels", default_value_t = 0)]
+    pub segment_extra_levels: u32,
+
+    /// With --source segments: do not probe partitions with segments shorter
+    /// than this; trees of such sizes are returned unfiltered
+    #[arg(long = "segment-min-len", default_value_t = 1)]
+    pub segment_min_len: usize,
+
     /// With --source segments: ablation, accept on one matching segment
     /// instead of 2^level - k
     #[arg(long = "segment-no-count-filter", default_value_t = false)]

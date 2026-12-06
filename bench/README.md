@@ -141,3 +141,23 @@ size bucket). The table build is printed on stderr (`pivot table: ...`) and is
 not part of query time; the distances query->pivot are (candidates column).
 `target/release/pivot-stats <dataset_dir> [sed|ted] [m] [buckets] [cap]` prints
 the distance distributions and the fraction of the window pruned by pivots alone.
+
+## Segment index as candidate source (`--source segments`)
+
+`--source segments` (with `--verify`) replaces the whole-window candidate
+source by the segment (pigeonhole) index of `lib/ted-idx-segments`
+(docs/struct-segments.md); the pair filter and the verifier run on its
+candidates only. Through the bench script:
+`EXTRA_ARGS="--source segments" bench/run_bench.sh <datasets_dir> <out_dir> dblp,python sed-struct`
+(use a different `<out_dir>` than the baseline run and `cmp` the
+`SEDStruct_results.csv` files; the `candidates` column is now what the index
+returned). Options: `--segment-max-level <L>` (default 7: levels 0..=7, at
+most 255 postings per tree, serves every `k <= 127`; larger `k` gets the whole
+window), `--segment-mirror` (second index over the mirrored trees,
+candidates intersected), `--segment-extra-levels <x>` (finer partitions),
+`--segment-min-len <l>` (do not probe partitions with segments shorter than
+`l`), and the ablation switches `--segment-no-count-filter` /
+`--segment-no-payload-test`. `run.log` gets two extra lines:
+`segments-index:` (entries, groups, bytes, build ms) and `segments-query:`
+(window, candidates, fallback counts, probes, scanned postings, hash hits,
+candidate-phase ms; sums over the queries).
