@@ -178,3 +178,28 @@ EXTRA_ARGS="--source postings --posting-probes 2k" bench/run_bench.sh data out s
 The CLI prints the index size and build time, the share of queries answered by
 the fallback (`|Q| <= k`: whole window) and the posting entries scanned per
 query; the candidate counters appear in the usual `Counters:` line.
+
+## 10. Configuration matrix (`run_matrix.sh`)
+
+`bench/run_matrix.sh <datasets_dir> <out_dir> [datasets] [configs]` runs method
+`sed-struct` end to end with the features of sections 5-9 switched on one by one
+and combined (`baseline`, `ub`, `sedv`, `ub+sedv`, `ub+sedv+postings`,
+`ub+sedv+segments`, `ub+sedv+segments-mirror`, `ub+sedv+pivot`), with the traversal
+pair of the article experiments (`reversed-preorder`, `preorder`). For every
+dataset it prints one table (results, candidates, accepted, verified, total /
+candidates / filter / verify ms summed over the queries) and a column saying
+whether the result file is byte-identical to the `baseline` one; it exits with
+status 2 if any configuration fails or differs.
+
+```bash
+# everything (about 20 minutes on a 4-core machine; python needs ~6 GB of RAM)
+bench/run_matrix.sh article/datasets /tmp/matrix
+
+# two datasets, three configurations, fastest of 5 passes
+RUNS=5 bench/run_matrix.sh article/datasets /tmp/matrix rna,dblp baseline,ub+sedv,ub+sedv+postings
+```
+
+Counters are deterministic; times are single-thread wall time of the fastest of
+`RUNS` passes (default 3) and need an otherwise idle machine. Index/filter build
+time is not part of query time (it is printed in each `run.log`). Recorded
+numbers: `bench/results/matrix-07.md`.
