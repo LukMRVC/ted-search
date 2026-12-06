@@ -1,0 +1,100 @@
+# End-to-end benchmark
+
+`run_bench.sh` runs the complete pipeline of the Rust engine
+(size window -> lower-bound filter -> exact TED verification, one thread) for
+every (dataset, method) pair and prints one summary table. It also checks that
+all methods of a dataset return exactly the same result set.
+
+## 1. Get the datasets
+
+Either run `prepare_repo.sh` from the repository root (it builds everything and
+downloads + verifies + unpacks the datasets into `article/datasets/`), or fetch
+the release tarball by hand:
+
+```bash
+wget https://github.com/LukMRVC/ted-search/releases/download/datasets-v1.0/datasets.tar.zst
+wget https://github.com/LukMRVC/ted-search/releases/download/datasets-v1.0/datasets.tar.zst.sha256
+sha256sum --check datasets.tar.zst.sha256
+mkdir -p /path/to/datasets && tar --zstd -xf datasets.tar.zst -C /path/to/datasets
+```
+
+Every dataset is a directory holding `trees_sorted.bracket` (one tree per line in
+bracket notation, sorted by size) and `query.csv` (`<tau>;<tree>` per line).
+Do not commit the datasets (they are git-ignored under `article/`).
+
+## 2. Run
+
+```bash
+bench/run_bench.sh <datasets_dir> <out_dir> [datasets] [methods]
+
+# everything, all default methods (can take hours: `none` on big datasets)
+bench/run_bench.sh article/datasets /tmp/bench
+
+# a quick check
+bench/run_bench.sh article/datasets /tmp/bench sentiment,rna lblint,sed-struct
+
+# only the filtered methods on a large dataset, with a 10 minute limit per run
+RUN_TIMEOUT=600 bench/run_bench.sh article/datasets /tmp/bench python sed-struct
+```
+
+* `datasets` and `methods` are comma separated; default datasets = every
+  sub-directory with the two files above, default methods =
+  `none,lblint,sed,sed-struct,structural,bib`.
+* `RUN_TIMEOUT` (seconds, default 1800) limits one (dataset, method) run;
+  `EXTRA_ARGS` is passed to the CLI (e.g. `EXTRA_ARGS="--runs 3"` keeps the
+  fastest of 3 passes over the queries).
+* The machine should be otherwise idle; the engine itself is single-threaded
+  (the dataset is parsed in parallel, but parsing is not timed).
+
+Output in `<out_dir>`:
+
+| file | content |
+|---|---|
+| `summary.md`, `summary.tsv` | the table printed at the end |
+| `agreement.txt` | per dataset, whether each method's result set equals the first one (script exits with status 2 if any differs) |
+| `<dataset>/<method>/stats.csv` | one row per query |
+| `<dataset>/<method>/<Method>_results.csv` | `query,tree` result pairs (tree = position in the size-sorted collection) |
+| `<dataset>/<method>/run.log` | CLI output |
+
+## 3. Reading the columns
+
+Summary table (sums over the queries of a dataset):
+
+| column | meaning |
+|---|---|
+| queries | number of queries |
+| results | trees with TED <= tau, over all queries (identical for all methods) |
+| candidates | trees that entered the filter chain = size window after the candidate source |
+| verified | pairs on which exact TED was run (the filter's survivors); lower is better |
+| total ms | wall time of all queries, excluding parsing and index/preprocessing build |
+| filter ms | time of the pair-filter phase (including preprocessing of the query) |
+| verify ms | time of the exact TED phase |
+
+`stats.csv` has `dataset, method, query, k, query_size, window, candidates,
+rejected, accepted, verified, results, cand_us, filter_us, verify_us,
+total_us` per query: `window` = trees whose size is within `k` of the query,
+`candidates` = what the candidate source returned (the whole window by default),
+`rejected` = dropped by a filter, `accepted` = proven results without TED,
+`verified` = TED runs; `candidates = rejected + accepted + verified`.
+The build time of the filters is printed by the CLI (`build:` in `run.log`) and
+never added to the per-query times.
+
+The method `none` has no filter: it verifies the whole size window and is the
+ground truth / baseline against which the other methods are compared.
+
+## 4. Add a new method
+
+*A new lower bound* (`LowerBoundMethod`): implement the trait in a new
+`lib/ted-lb-<name>` crate, add it to the workspace, to `Algorithm` +
+`AlgorithmType` (`lib/ted-search/src/lib.rs`, with a `From` impl and an
+`into_filter` arm) and to `LowerBoundMethods` in
+`bin/ted-search-cli/src/cli.rs` (enum variant, `Display` name, `algorithm()`
+arm). Then `bench/run_bench.sh data out sentiment <name>` works.
+
+*A new index or filter* (candidate source / pair filter that can accept):
+implement `CandidateSource` and/or `PairFilter`
+(`lib/ted-search/src/engine.rs`; the doc comments state the soundness contract),
+register it in `bin/ted-search-cli/src/verify_mode.rs` on the
+`SearchEngine::builder(...)` next to the existing `filter_boxed` call, and give
+it a method name in `cli.rs`. Check soundness by running the new method and
+`none` on `sentiment,rna` - `run_bench.sh` reports `DIFFERS` if results differ.

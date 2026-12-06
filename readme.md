@@ -55,13 +55,19 @@ Required arguments:
   - `sed-struct`
   - `structural`
   - `bib`
+  - `none` (no lower bound; only with `--verify`, verifies the whole size window)
 
 Optional arguments:
 
 - `--runs`, `-r`: run count for repeated benchmarking (default `1`)
 - `--delimiter`: query CSV delimiter (default `;`)
-- `--traversal-a`: first traversal for `sed`, `sed-exact`, and `sed-struct` (default `preorder`)
-- `--traversal-b`: second traversal for `sed`, `sed-exact`, and `sed-struct` (default `postorder`)
+- `--sed-traversal-first`: first traversal for `sed`, `sed-exact`, and `sed-struct` (default `preorder`)
+- `--sed-traversal-second`: second traversal for `sed`, `sed-exact`, and `sed-struct` (default `postorder`)
+- `--output`, `-o`: existing directory; writes `<Method>_candidates.csv` (`query,tree` per line)
+- `--formatted`, `-f`: machine readable output
+- `--verify`: end-to-end mode, see below
+- `--stats <file.csv>`: with `--verify`, one CSV row per query
+- `--prebuild-verify-index`: with `--verify`, build the verification index of all data trees up front (faster, needs much more memory; default is lazy per verified pair)
 
 Traversal option values:
 
@@ -78,10 +84,34 @@ cargo run -p ted-search-cli -- \
   --queries article/datasets/labels-10/query.csv \
   --runs 3 \
   --delimiter ';' \
-  --traversal-a preorder \
-  --traversal-b reversed-postorder \
+  --sed-traversal-first preorder \
+  --sed-traversal-second reversed-postorder \
   sed-struct
 ```
+
+### End-to-end mode (`--verify`)
+
+Without `--verify` the CLI only runs the lower-bound filter and reports
+candidates (a superset of the true results). With `--verify` it answers the
+queries completely, single-threaded: size window `[|Q|-k, |Q|+k]` -> lower-bound
+filter -> exact bounded tree edit distance (`lib/ted-verify`). The output is the
+exact result set (`<Method>_results.csv` with `--output`). The index/filter
+preprocessing is timed separately and is not part of the query time.
+
+```bash
+cargo run --release -p ted-search-cli -- --verify \
+  --dataset article/datasets/sentiment/trees_sorted.bracket \
+  --queries article/datasets/sentiment/query.csv \
+  --stats /tmp/sentiment-sed-struct.csv \
+  --sed-traversal-first reversed-preorder --sed-traversal-second preorder \
+  sed-struct
+```
+
+`--stats` columns: `dataset, method, query, k, query_size, window, candidates,
+rejected, accepted, verified, results, cand_us, filter_us, verify_us, total_us`.
+See `bench/README.md` for the benchmark script, and the rustdoc of
+`lib/ted-search/src/engine.rs` for the `CandidateSource` / `PairFilter`
+extension traits.
 
 ## tree-statistics-cli
 
