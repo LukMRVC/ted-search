@@ -8,6 +8,9 @@
 use rustc_hash::FxHashMap;
 use tree_parsing::{LabelId, ParsedTree};
 
+pub mod sed_budget;
+pub use sed_budget::{ted_k_budget, ted_k_sed, ted_k_ws, BudgetConfig, Counters, Workspace};
+
 /// Postorder-indexed arrays of one tree (equivalent of C++
 /// `node::TreeIndexTouzetKRSet`). All vectors are indexed by left-to-right
 /// POSTORDER id (`0..tree_size`).
@@ -405,27 +408,30 @@ impl TopDiffState {
 ///
 /// Port of `TouzetKRSetTreeIndex::ted_k` (`touzet_kr_set_tree_index_impl.cpp:32`).
 pub fn ted_k(t1: &TopDiffIndex, t2: &TopDiffIndex, k: i32) -> i32 {
+    ted_k_counted(t1, t2, k).0
+}
+
+/// [`ted_k`] plus its deterministic work counters: `(distance, keyroot-pair
+/// subproblems, forest-distance DP cells)`. Used to compare against
+/// [`sed_budget`].
+pub fn ted_k_counted(t1: &TopDiffIndex, t2: &TopDiffIndex, k: i32) -> (i32, u64, u64) {
     debug_assert!(k >= 0, "ted_k requires k >= 0");
     if t1.tree_size == 0 || t2.tree_size == 0 {
         let d = t1.tree_size.max(t2.tree_size);
-        return if d <= k { d } else { k + 1 };
+        return (if d <= k { d } else { k + 1 }, 0, 0);
     }
     let k_eff = k.min(t1.tree_size + t2.tree_size);
-    let d = ted_k_clamped(t1, t2, k_eff);
-    if d <= k_eff {
-        d
-    } else {
-        k + 1
-    }
+    let (d, subproblems, cells) = ted_k_clamped(t1, t2, k_eff);
+    (if d <= k_eff { d } else { k + 1 }, subproblems, cells)
 }
 
-fn ted_k_clamped(t1: &TopDiffIndex, t2: &TopDiffIndex, k: i32) -> i32 {
+fn ted_k_clamped(t1: &TopDiffIndex, t2: &TopDiffIndex, k: i32) -> (i32, u64, u64) {
     let t1_size = t1.tree_size;
     let t2_size = t2.tree_size;
 
     // Root pair outside the k-strip (size difference too large) -> infinity.
     if (t1_size - t2_size).abs() > k {
-        return k + 1;
+        return (k + 1, 0, 0);
     }
 
     let mut state = TopDiffState::new(t1_size, k);
@@ -469,15 +475,16 @@ fn ted_k_clamped(t1: &TopDiffIndex, t2: &TopDiffIndex, k: i32) -> i32 {
 
     let result = state.td.read_at((t1_size - 1) as usize, (t2_size - 1) as usize);
     // Over-bound convention: > k or infinite -> k+1.
+    let work = (kr_vector.len() as u64, state.subproblem_counter);
     if !result.is_finite() || result > k as f64 {
-        return k + 1;
+        return (k + 1, work.0, work.1);
     }
-    result as i32
+    (result as i32, work.0, work.1)
 }
 
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
     use tree_parsing::{parse_single, LabelDict};
@@ -486,7 +493,7 @@ mod tests {
 
     /// Parses with a fresh-or-shared dictionary (shared so equal label strings
     /// get equal ids across the two trees of a pair).
-    fn idx(s: &str, ld: &mut LabelDict) -> TopDiffIndex {
+    pub(crate) fn idx(s: &str, ld: &mut LabelDict) -> TopDiffIndex {
         TopDiffIndex::from_tree(&parse_single(s.to_string(), ld))
     }
 
@@ -507,12 +514,12 @@ mod tests {
 
     /// Tree as postorder arrays built by an independent tiny recursive parser
     /// (single-char labels, e.g. `{a{b}{c}}`).
-    struct RefTree {
+    pub(crate) struct RefTree {
         label: Vec<u8>,
         lml: Vec<usize>, // leftmost leaf descendant (postorder id)
     }
 
-    fn ref_tree(s: &str) -> RefTree {
+    pub(crate) fn ref_tree(s: &str) -> RefTree {
         fn go(b: &[u8], pos: &mut usize, label: &mut Vec<u8>, lml: &mut Vec<usize>) -> usize {
             assert_eq!(b[*pos], b'{');
             let lab = b[*pos + 1];
@@ -539,7 +546,7 @@ mod tests {
     /// Naive memoised forest distance. A forest is a contiguous postorder
     /// range `[lo, hi)`; removing the rightmost root `r = hi-1` either deletes
     /// it, or matches it with the other forest's rightmost root.
-    fn ref_ted(a: &RefTree, b: &RefTree) -> i32 {
+    pub(crate) fn ref_ted(a: &RefTree, b: &RefTree) -> i32 {
         fn fd(
             a: &RefTree,
             b: &RefTree,
@@ -574,7 +581,7 @@ mod tests {
         fd(a, b, (0, a.label.len()), (0, b.label.len()), &mut memo)
     }
 
-    struct Lcg(u64);
+    pub(crate) struct Lcg(pub(crate) u64);
     impl Lcg {
         fn next(&mut self) -> u64 {
             self.0 = self
@@ -583,14 +590,14 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             self.0 >> 33
         }
-        fn range(&mut self, n: usize) -> usize {
+        pub(crate) fn range(&mut self, n: usize) -> usize {
             self.next() as usize % n
         }
     }
 
     /// Random tree with exactly `n` nodes: node i>0 gets a random earlier
     /// parent (mix of deep and bushy shapes), labels from `alpha` letters.
-    fn random_tree(rng: &mut Lcg, n: usize, alpha: usize) -> String {
+    pub(crate) fn random_tree(rng: &mut Lcg, n: usize, alpha: usize) -> String {
         let mut parent = vec![0usize; n];
         for i in 1..n {
             // bias towards the most recent node sometimes to get deep trees
